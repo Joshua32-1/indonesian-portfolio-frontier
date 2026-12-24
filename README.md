@@ -1,5 +1,7 @@
 # Indonesian Portfolio Monorepo
 
+**Live site: [indonesian-portfolio-frontier.vercel.app](https://indonesian-portfolio-frontier.vercel.app)**
+
 Can an optimizer beat the Indonesian stock market? A weekly job builds portfolios of Jakarta-listed stocks and commits the weights to this repo, and a daily one brings in prices to score them against the IHSG index, after trading costs. One site shows all of it:
 
 | Page | What it answers |
