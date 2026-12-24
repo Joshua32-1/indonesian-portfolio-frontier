@@ -9,6 +9,8 @@
     "backtest": "node scripts/run-strategy-backtest.mjs",
     "sweep": "node scripts/sweep-configs.mjs",
     "grid": "node scripts/grid-report.mjs",
+    "survivorship": "node scripts/survivorship.mjs",
+    "validate": "node scripts/validate-engine.mjs",
     "refresh-bi-rate": "node ../portfolio-app/data/refresh-bi-rate.js",
     "predev": "npm run refresh-bi-rate && npm run fetch-if-stale",
     "dev": "vite",

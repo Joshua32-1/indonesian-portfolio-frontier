@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import EquityCurveChart from './EquityCurveChart.jsx';
 import MetricsTable from './MetricsTable.jsx';
+import { signalOf } from '../settings.js';
 
 // Baselines + Max-Sharpe fixed colors; tail-λ variants get a purple gradient
 // (deeper = more tail-averse) assigned by order.
@@ -97,7 +98,7 @@ export default function StrategyBacktest({ results }) {
       <div style={{ fontSize: 11, color: '#5B7A95', marginBottom: 10, lineHeight: 1.6 }}>
         BL-equilibrium prior → Max-Sharpe and Tail-Aware (λ = {params.lambdas.join(', ')}) objectives on Ledoit-Wolf Σ,
         long-only, fixed turnover penalty <b>κ={params.kappa}</b>.
-        <b style={{ color: '#9FB8CC' }}> Machinery only — no analyst views</b> (those drive the live forward-test).
+        <b style={{ color: '#9FB8CC' }}> Expected returns: {signalOf(params.viewMode ?? 'off')?.name ?? params.viewMode}.</b>
         Costs: <b>{params.costModel}</b>; cap weights: {params.capMode}.
         Window {results.window.start} → {results.window.end}, {results.window.nTickers} names.
       </div>

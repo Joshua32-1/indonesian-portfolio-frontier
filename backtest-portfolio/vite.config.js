@@ -48,8 +48,7 @@ function biRateArchive() {
  * file the view-driven mu comes from, and serving it live means a re-import
  * (`npm run import-analyst-views`) is picked up without a backtest-history refetch.
  *
- * It is ~1.3 MB, so the worker fetches it LAZILY — only when a run actually selects a view
- * mode. A user who never leaves Views=None never pays for it.
+ * It is ~1.3 MB and optional: without it the page offers only the signals that need no archive.
  */
 function analystViewsArchive() {
   return {
@@ -233,6 +232,8 @@ function referenceGenerator() {
 // imports resolve. backtest-history.json is served from public/ at runtime.
 export default defineConfig({
   plugins: [react(), biRateArchive(), analystViewsArchive(), referenceGenerator()],
+  // The page shares components with live-dashboard-portfolio, which has its own node_modules.
+  resolve: { dedupe: ['react', 'react-dom', 'recharts'] },
   server: {
     port: 5174,
     open: true,

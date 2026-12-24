@@ -1,0 +1,53 @@
+/* The Backtest page's additions to tracker.css, scoped the same way. */
+
+.bt-button, .bt-problem button { padding: 5px 13px; border: 1px solid #2c4668; border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.bt-button:hover { border-color: #3b5474; }
+.wf .bt-problem { margin: 0 0 12px; padding: 12px 16px; border: 1px solid #5c4a1c; border-radius: 10px; background: #17150f; }
+.bt-stale { opacity: 0.45; transition: opacity 0.2s 0.25s; }
+
+/* ── Stocks ───────────────────────────────────────────────────────────────── */
+.wf .bt-stocks { margin: -16px 0 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.bt-stocks summary { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 11px 0; cursor: pointer; list-style: none; }
+.bt-stocks summary::-webkit-details-marker { display: none; }
+.bt-stocks summary b { font-weight: 500; color: #7db7f5; }
+.bt-stocks summary b::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px; border: solid #7db7f5; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 0.12s; }
+.bt-stocks[open] summary b::before { transform: rotate(45deg); }
+.bt-stocks summary span { color: var(--dim); font-size: 13px; }
+.bt-picks { display: grid; gap: 12px; justify-items: start; padding: 4px 0 16px; }
+.bt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bt-chips button { min-width: 60px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+.bt-chips button[aria-pressed='true'] { border-color: #2c4668; background: #1d3350; color: var(--text); }
+.bt-chips button:hover { border-color: #3b5474; }
+
+/* ── Charts and tables ────────────────────────────────────────────────────── */
+.bt-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--key); }
+.bt-rule { flex: none; width: 1px; height: 14px; margin: 0 5px; background: #71839a; }
+.bt-gap { margin-top: 18px; }
+.bt-gap .range { background: #2c4668; }
+.bt-gap .zero { background: #71839a; }
+.bt-gap .wf-ci { grid-template-columns: 164px minmax(0, 1fr) 132px; }
+.bt-gap .on > div:first-child { font-weight: 600; }
+.bt-switches { display: flex; flex-wrap: wrap; gap: 8px; }
+.bt-compare th + td { width: 19%; }
+.bt-compare .none { text-align: center; color: #4c6078; }
+.bt-compare .empty { background: var(--raised); }
+.bt-warnings li + li { margin-top: 4px; }
+
+/* ── A long run ───────────────────────────────────────────────────────────── */
+.bt-running {
+  position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 14px; width: fit-content; max-width: 100%;
+  margin: 16px auto 0; padding: 9px 10px 9px 18px; border: 1px solid #2c4668; border-radius: 10px; background: #0d1b2d;
+  font-size: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+.bt-running.late { animation: bt-appear 0.2s 0.6s both; }
+.bt-running progress { appearance: none; width: 140px; height: 4px; border: 0; border-radius: 2px; background: #1d3350; overflow: hidden; }
+.bt-running progress::-webkit-progress-bar { background: #1d3350; }
+.bt-running progress::-webkit-progress-value { background: var(--accent); }
+.bt-running progress::-moz-progress-bar { background: var(--accent); }
+@keyframes bt-appear { from { opacity: 0; } }
+
+@media (max-width: 720px) {
+  .wf .bt-stocks { margin-top: -12px; }
+  .bt-gap .wf-ci { grid-template-columns: minmax(0, 1fr) auto; }
+  .bt-running progress { width: 80px; }
+}

@@ -16,7 +16,7 @@
  * they come free. So the grid is:
  *
  *   PRIOR ∈ {cap, shrunk, equal, none}   ANCHOR
- *   VIEWS ∈ {off, hybrid, analyst}       SIGNAL
+ *   VIEWS ∈ {off, hybrid, analyst}       SIGNAL  (VIEWSET=off,sample,both,… for others)
  *   TAU   ∈ {0.01, 0.03, 0.10}           π-vs-Q blend (only when BOTH a prior and views exist)
  *
  * Σ is built ONCE per frequency and shared across every config (riskCache) — it is ~34 ms

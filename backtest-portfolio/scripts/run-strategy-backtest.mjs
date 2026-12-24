@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { runStrategyBacktest, DEFAULT_WINDOW_START, PRIOR_MODES, VIEW_MODES } from '../src/backtestEngine.js';
+import { runStrategyBacktest, ANALYST_MODES, DEFAULT_WINDOW_START, PRIOR_MODES, VIEW_MODES } from '../src/backtestEngine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(__dirname, '..', 'public');
@@ -122,13 +122,15 @@ function main() {
   // VIEWS=analyst  point-in-time analyst 12-month targets where the archive covers a name.
   // VIEWS=hybrid   …and the trailing 1-year sample mean everywhere else, so μ always exists.
   // VIEWS=sample   trailing sample mean for every name (expressed as a view).
+  // VIEWS=both     analyst targets and the trailing mean as two views with an equal say. A name
+  //                without a target uses the trailing mean alone.
   const viewMode = process.env.VIEWS || 'off';
   if (!VIEW_MODES.includes(viewMode)) {
     console.error(`VIEWS="${viewMode}" is not a valid view mode (expected ${VIEW_MODES.join(' | ')}).`);
     process.exit(1);
   }
   let views = null;
-  if (viewMode === 'analyst' || viewMode === 'hybrid') {
+  if (ANALYST_MODES.includes(viewMode)) {
     const viewsPath = process.env.VIEWS_FILE
       || join(__dirname, '..', '..', 'portfolio-app', 'data', 'analyst-views.json');
     try {
