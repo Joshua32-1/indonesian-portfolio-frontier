@@ -53,7 +53,12 @@ function readStored() {
 const sameSet = (a, b) =>
   a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',');
 
-export function UniverseProvider({ children }) {
+/**
+ * @param {{ enabled: boolean, children: import('react').ReactNode }} props
+ *        `enabled` turns true once a tool that needs market data is opened. Until then
+ *        nothing is fetched: a visitor reading the live record costs no Yahoo calls.
+ */
+export function UniverseProvider({ enabled, children }) {
   const [symbols, setSymbols] = useState(readStored);
   const [status, setStatus] = useState('idle'); // idle | loading | ready | error
   const [progress, setProgress] = useState(null); // { done, total, label }
@@ -118,10 +123,11 @@ export function UniverseProvider({ children }) {
 
   // Initial load, once.
   useEffect(() => {
+    if (!enabled) return undefined;
     load(readStored());
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [enabled]);
 
   const addSymbol = useCallback((symbol) => {
     const jk = toJK(String(symbol).toUpperCase());

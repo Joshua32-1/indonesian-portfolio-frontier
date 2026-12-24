@@ -1,11 +1,16 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { readdirSync, statSync } from 'fs';
+import { readFileSync, statSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { packRecord } from '../live-dashboard-portfolio/src/liveRecord.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const API_DIR = join(__dirname, '..', 'api');
+const LIVE_DATA_DIR = join(__dirname, '..', 'live-dashboard-portfolio', 'data');
+
+/** Link previews need absolute addresses. Vercel names the production domain at build time. */
+const SITE_URL = `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? 'indonesian-portfolio-frontier.vercel.app'}`;
 
 /**
  * Mounts the real ../api/*.mjs handlers on the Vite dev server so `npm run dev`
@@ -60,12 +65,43 @@ function devApiPlugin() {
   };
 }
 
+/**
+ * Serves the live forward test's two data files as one packed /live-record.json. The dev
+ * server reads them on every request; a build writes the file into dist/. The daily and
+ * weekly data commits to main each trigger a deploy, which is what keeps the site current.
+ */
+function liveRecordPlugin() {
+  const read = name => JSON.parse(readFileSync(join(LIVE_DATA_DIR, name), 'utf8'));
+  const record = () => JSON.stringify(packRecord({
+    snapshot: read('live-market-snapshot.json'),
+    portfolios: read('portfolios.json'),
+  }));
+  return {
+    name: 'workbench-live-record',
+    configureServer(server) {
+      server.middlewares.use('/live-record.json', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(record());
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'live-record.json', source: record() });
+    },
+  };
+}
+
+const siteUrlPlugin = () => ({
+  name: 'workbench-site-url',
+  // 'pre': the build decodes every address in the page, and '%SI' is not a valid escape.
+  transformIndexHtml: { order: 'pre', handler: html => html.replaceAll('%SITE_URL%', SITE_URL) },
+});
+
 export default defineConfig({
-  plugins: [react(), devApiPlugin()],
+  plugins: [react(), devApiPlugin(), liveRecordPlugin(), siteUrlPlugin()],
   resolve: {
-    // This app bundles source from portfolio-app/ and backtest-portfolio/, which have no
-    // node_modules of their own on a clean checkout — their bare imports (react, recharts)
-    // resolve by walking UP to the repo root, where those deps are declared.
+    // This app bundles source from the three sibling apps, which have no node_modules of
+    // their own on a clean checkout — their bare imports (react, recharts) resolve by
+    // walking UP to the repo root, where those deps are declared.
     //
     // dedupe pins them to exactly one copy. Without it, a machine that happens to have
     // portfolio-app/node_modules installed (as a dev box will) resolves React twice — once
@@ -76,7 +112,7 @@ export default defineConfig({
   server: {
     port: 5176, // 5173 optimizer, 5174 backtest, 5175 dashboard
     open: true,
-    // This app composes components from the two sibling app directories, and the
+    // This app composes components from the three sibling app directories, and the
     // backtest engine imports portfolio-app/src/math/* — widen fs access to the
     // monorepo root, exactly as backtest-portfolio/vite.config.js does.
     fs: { allow: ['..'] },

@@ -1,164 +1,158 @@
 /**
  * Shell.jsx
  * ─────────────────────────────────────────────────────────────────────────────
- * The unified site: one top-level nav over the two existing apps, both fed by the
- * shared editable universe.
+ * The one public site: a nav over four pages.
  *
- *   OPTIMIZER — portfolio-app/src/App.jsx        (Monte Carlo + BL + robust optimization)
- *   BACKTEST  — backtest-portfolio/src/App.jsx   (cost-aware walk-forward)
- *   UNIVERSE  — edit the ticker list, re-run either tool
+ *   #walk-forward  live-dashboard-portfolio/src/App.jsx   the live test, and the opening page
+ *   #optimizer     portfolio-app/src/App.jsx              Monte Carlo + BL + robust optimization
+ *   #backtest      backtest-portfolio/src/App.jsx         cost-aware walk-forward on history
+ *   #universe      the ticker list the two tools run over
  *
- * Both apps are imported in place and handed their data as a prop. Neither was
- * forked, and both still run standalone on :5173 / :5174 against their static files.
+ * The three apps are imported in place and handed their data as props. None was forked, and
+ * each still runs on its own against its own files.
+ *
+ * The opening page needs one small static file. The tools need years of prices for every
+ * ticker, so their code and data load only when one of them is first opened.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { useEffect, useRef, useState } from 'react';
-import OptimizerApp from '../../portfolio-app/src/App.jsx';
-import BacktestApp from '../../backtest-portfolio/src/App.jsx';
-import { DEFAULT_WINDOW_START } from '../../backtest-portfolio/src/backtestEngine.js';
-import { loadViews } from './universe/marketDataClient.js';
-import UniversePanel from './universe/UniversePanel.jsx';
-import { useUniverse } from './universe/UniverseContext.jsx';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import WalkForwardApp from '../../live-dashboard-portfolio/src/App.jsx';
+import { unpackRecord } from '../../live-dashboard-portfolio/src/liveRecord.js';
+import { REPO } from '../../live-dashboard-portfolio/src/labels.js';
+import { UniverseProvider, useUniverse } from './universe/UniverseContext.jsx';
+import './shell.css';
 
-const TABS = ['OPTIMIZER', 'BACKTEST', 'UNIVERSE'];
+const OptimizerApp = lazy(() => import('../../portfolio-app/src/App.jsx'));
+const BacktestTab = lazy(() => import('./BacktestTab.jsx'));
+const UniversePanel = lazy(() => import('./universe/UniversePanel.jsx'));
 
-const s = {
-  root: {
-    minHeight: '100vh', background: '#030A14', color: '#E2E8F0',
-    fontFamily: "'JetBrains Mono','Fira Code','Cascadia Code',monospace",
-  },
-  bar: {
-    display: 'flex', alignItems: 'center', gap: 0, padding: '0 20px',
-    borderBottom: '1px solid #0A1628', background: '#050D1A',
-    position: 'sticky', top: 0, zIndex: 200,
-  },
-  brand: { display: 'flex', flexDirection: 'column', paddingRight: 22 },
-  name: { fontSize: 12, fontWeight: 800, letterSpacing: 3 },
-  sub: { fontSize: 8, color: '#334155', letterSpacing: 1.5, marginTop: 2 },
-  tab: (on) => ({
-    background: 'none', border: 'none',
-    borderBottom: `2px solid ${on ? '#00CFFD' : 'transparent'}`,
-    padding: '14px 18px', fontSize: 10, fontWeight: 800, letterSpacing: 1.5,
-    cursor: 'pointer', fontFamily: 'inherit', color: on ? '#00CFFD' : '#475569',
-  }),
-  status: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, fontSize: 9, letterSpacing: 1 },
-  pill: (color) => ({
-    background: '#0A1628', border: `1px solid ${color}44`, color,
-    borderRadius: 4, padding: '3px 8px', fontSize: 9, fontWeight: 700, letterSpacing: 1,
-  }),
-  centre: {
-    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-    minHeight: 'calc(100vh - 46px)', gap: 14, textAlign: 'center', padding: 24,
-  },
-  spinner: {
-    width: 30, height: 30, border: '3px solid #0F2337', borderTopColor: '#00CFFD',
-    borderRadius: '50%', animation: 'spin 0.8s linear infinite',
-  },
-  link: {
-    background: 'none', border: '1px solid #1E3A5F', borderRadius: 5, color: '#7DA8C7',
-    fontSize: 10, fontWeight: 800, letterSpacing: 1, padding: '7px 14px',
-    cursor: 'pointer', fontFamily: 'inherit',
-  },
-};
+const TABS = [
+  { id: 'walk-forward', name: 'Walk-forward' },
+  { id: 'optimizer', name: 'Optimizer' },
+  { id: 'backtest', name: 'Backtest' },
+  { id: 'universe', name: 'Universe' },
+];
+const tabInAddress = () => TABS.find(t => `#${t.id}` === window.location.hash)?.id ?? TABS[0].id;
+
+/** The open tab, kept in the address so a page can be linked to and Back works. */
+function useTab() {
+  const [tab, setTab] = useState(tabInAddress);
+  const shown = useRef(tab);
+  const scrolled = useRef({});
+  useEffect(() => {
+    const onChange = () => {
+      scrolled.current[shown.current] = window.scrollY;
+      shown.current = tabInAddress();
+      setTab(shown.current);
+    };
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  // Each page comes back where it was left.
+  useEffect(() => { window.scrollTo(0, scrolled.current[tab] ?? 0); }, [tab]);
+  return tab;
+}
+
+function useLiveRecord() {
+  const [state, setState] = useState({ data: null, error: null });
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch('/live-record.json', { signal: abort.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+        return res.json();
+      })
+      .then(packed => setState({ data: unpackRecord(packed), error: null }))
+      .catch(err => { if (!abort.signal.aborted) setState({ data: null, error: err.message }); });
+    return () => abort.abort();
+  }, []);
+  return state;
+}
 
 export default function Shell() {
-  const [tab, setTab] = useState('OPTIMIZER');
-  const { status, progress, error, snapshot, history, version, asOf, symbols, isStale, isDefault } = useUniverse();
-
-  const ready = status === 'ready' && snapshot && history;
-
-  // The analyst archive, fetched ONCE the backtest tab is actually opened.
-  //
-  // Lazy on purpose: it is the biggest per-name payload here and an optimizer-only session
-  // never needs it. Fetching on tab-open rather than on view-mode-select means it is already
-  // in hand by the time someone flips Views, without ever loading it for a visitor who does
-  // not go near the backtester.
-  //
-  // Clipped server-side to a year before DEFAULT_WINDOW_START. The walk can never begin
-  // earlier than that floor, and /api/views keeps one row before the cut so an as-of lookup
-  // at the very first step still resolves.
-  const [views, setViews] = useState(null);
-  const viewsKeyRef = useRef(null);
-  useEffect(() => {
-    if (tab !== 'BACKTEST' || !ready || !symbols?.length) return;
-    if (viewsKeyRef.current === version) return;     // already have it for this universe
-    viewsKeyRef.current = version;
-    const ac = new AbortController();
-    const from = `${Number(DEFAULT_WINDOW_START.slice(0, 4)) - 1}${DEFAULT_WINDOW_START.slice(4)}`;
-    loadViews(symbols, { from, signal: ac.signal }).then(v => {
-      if (!ac.signal.aborted) setViews(v);
-    });
-    return () => ac.abort();
-  }, [tab, ready, symbols, version]);
+  const tab = useTab();
+  const record = useLiveRecord();
+  const onTool = tab !== 'walk-forward';
+  const [toolsOpened, setToolsOpened] = useState(onTool);
+  useEffect(() => { if (onTool) setToolsOpened(true); }, [onTool]);
 
   return (
-    <div style={s.root}>
-      <nav style={s.bar}>
-        <div style={s.brand}>
-          <span style={s.name}>IDX WORKBENCH</span>
-          <span style={s.sub}>OPTIMIZER · BACKTESTER</span>
-        </div>
-        {TABS.map(t => (
-          <button key={t} style={s.tab(tab === t)} onClick={() => setTab(t)}>{t}</button>
-        ))}
-        <div style={s.status}>
-          {isStale && <span style={s.pill('#F59E0B')}>UNIVERSE EDITED</span>}
-          {!isDefault && !isStale && <span style={s.pill('#8B5CF6')}>CUSTOM UNIVERSE</span>}
-          <span style={s.pill('#64748B')}>{symbols.length} NAMES</span>
-          {asOf?.lastBar && (
-            <span
-              style={s.pill('#10B981')}
-              title={`Newest daily close in the loaded data: ${asOf.lastBar}. Weekly bars through ${asOf.lastWeekly}. Fetched ${new Date(asOf.fetchedAt).toLocaleString()}.\nYahoo only publishes settled bars, so the newest close is normally the previous session.`}
-            >
-              DATA {asOf.lastBar}
-            </span>
-          )}
-        </div>
-      </nav>
+    <UniverseProvider enabled={toolsOpened}>
+      <div className="shell">
+        <nav className="shell-ui shell-nav" aria-label="Pages">
+          <a className="shell-brand" href="#walk-forward">IDX Portfolio Frontier</a>
+          <div className="shell-tabs">
+            {TABS.map(t => <a key={t.id} href={`#${t.id}`} aria-current={tab === t.id ? 'page' : undefined}>{t.name}</a>)}
+          </div>
+          <div className="shell-side">
+            {onTool && <UniverseStatus />}
+            <a href={REPO}>Code on GitHub</a>
+          </div>
+        </nav>
+        <div hidden={onTool}><WalkForwardApp data={record.data} error={record.error} /></div>
+        {toolsOpened && <Tools tab={tab} />}
+      </div>
+    </UniverseProvider>
+  );
+}
 
-      {/* Both tools mount only once data exists — neither has a meaningful empty state. */}
-      {!ready ? (
-        <div style={s.centre}>
-          {status === 'error' ? (
-            <>
-              <div style={{ fontSize: 13, fontWeight: 800, color: '#F87171', letterSpacing: 1 }}>
-                COULD NOT LOAD MARKET DATA
-              </div>
-              <div style={{ fontSize: 11, color: '#64748B', maxWidth: 460, lineHeight: 1.7 }}>{error}</div>
-              <button style={s.link} onClick={() => setTab('UNIVERSE')}>OPEN UNIVERSE TAB</button>
-            </>
-          ) : (
-            <>
-              <div style={s.spinner} />
-              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 2, color: '#7DA8C7' }}>
-                FETCHING LIVE MARKET DATA
-              </div>
-              <div style={{ fontSize: 10, color: '#475569' }}>
-                {progress ? `${progress.label} — ${progress.done}/${progress.total}` : 'Contacting Yahoo Finance…'}
-              </div>
-              <div style={{ fontSize: 9, color: '#334155', maxWidth: 420, lineHeight: 1.7 }}>
-                {symbols.length} tickers, ~15 years of weekly and daily bars each. Subsequent
-                loads are served from the edge cache.
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        <>
-          {/* Kept mounted, not unmounted, so an expensive Monte Carlo or walk-forward
-              result survives a tab switch. */}
-          <div style={{ display: tab === 'OPTIMIZER' ? 'block' : 'none' }}>
-            <OptimizerApp snapshot={snapshot} chrome={false} />
-          </div>
-          <div style={{ display: tab === 'BACKTEST' ? 'block' : 'none' }}>
-            <BacktestApp history={history} dataVersion={version} views={views} isDefaultUniverse={isDefault} />
-          </div>
-          <div style={{ display: tab === 'UNIVERSE' ? 'block' : 'none', padding: 20 }}>
-            <UniversePanel />
-          </div>
-        </>
+/** Which stocks the tools are looking at, and how fresh their prices are. */
+function UniverseStatus() {
+  const { symbols, asOf, isStale, isDefault } = useUniverse();
+  return (
+    <>
+      <span>
+        {symbols.length} stocks{!isDefault && !isStale && ', your list'}
+        {isStale && <span className="changed"> (changed, not loaded yet)</span>}
+      </span>
+      {asOf?.lastBar && (
+        <span title={`Newest daily close loaded: ${asOf.lastBar}. Last full week began ${asOf.lastFullWeek}. Fetched ${new Date(asOf.fetchedAt).toLocaleString()}.\nYahoo only publishes settled bars, so the newest close is normally the previous session.`}>
+          Prices to {asOf.lastBar}
+        </span>
       )}
+    </>
+  );
+}
+
+/** Each tool mounts when first opened, then stays mounted so a long run survives a tab switch. */
+function Tools({ tab }) {
+  const { status, progress, error, snapshot, history, version, symbols, run } = useUniverse();
+  const [opened, setOpened] = useState(() => new Set());
+  useEffect(() => { setOpened(prev => (prev.has(tab) ? prev : new Set(prev).add(tab))); }, [tab]);
+  if (tab === 'walk-forward' && opened.size === 0) return null;
+
+  const ready = snapshot && history;
+  const page = (id, content) => (opened.has(id) || tab === id) && (
+    <div key={id} hidden={tab !== id}><Suspense fallback={<Wait title="Loading…" />}>{content}</Suspense></div>
+  );
+  // The universe page stays usable when the prices fail to load: it is where a bad ticker gets fixed.
+  const needsPrices = tab === 'optimizer' || tab === 'backtest';
+  return (
+    <>
+      {!ready && needsPrices && (status === 'error' ? (
+        <Wait title="Prices could not be loaded" text={error}>
+          <button type="button" className="shell-button" onClick={run}>Try again</button>
+          <a href="#universe">Check the stock list</a>
+        </Wait>
+      ) : (
+        <Wait title="Fetching prices from Yahoo Finance"
+          text={progress ? `${progress.done} of ${progress.total} done` : `${symbols.length} stocks, about 15 years each`} spin />
+      ))}
+      {ready && page('optimizer', <OptimizerApp snapshot={snapshot} chrome={false} />)}
+      {ready && page('backtest', <BacktestTab history={history} version={version} />)}
+      {page('universe', <UniversePanel />)}
+    </>
+  );
+}
+
+function Wait({ title, text, spin, children }) {
+  return (
+    <div className="shell-ui shell-wait" role="status">
+      {spin && <div className="shell-spinner" />}
+      <strong>{title}</strong>
+      {text && <p>{text}</p>}
+      {children}
     </div>
   );
 }
