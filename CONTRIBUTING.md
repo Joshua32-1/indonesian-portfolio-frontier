@@ -13,7 +13,7 @@ cd portfolio-app && npm install && npm run dev      # predev fetches a fresh sna
 
 # Backtester (local, cost-aware walk-forward)
 cd backtest-portfolio && npm install && npm run fetch && npm run backtest && npm run dev   # serves on :5174
-npm install && npm install --prefix workbench && npm run dev --prefix workbench           # unified workbench on :5176 (no snapshot needed)
+npm install && npm install --prefix workbench && npm run dev --prefix workbench           # the whole site on :5176 (no snapshot needed)
 
 # Dashboard
 cd live-dashboard-portfolio && npm install && npm run dev
@@ -36,6 +36,13 @@ node scripts/validate-factors.mjs      # must run clean
 
 The suite exercises legacy (`avgMuSharpe`) vs. tail-aware modes, the factor model on/off, Ledoit-Wolf shrinkage, and consensus/stress outputs. If you add a new behavior, extend the suite to cover it. The [`validate-quant-math`](.claude/skills/validate-quant-math/SKILL.md) skill runs and interprets this output for you.
 
+The other two engines have their own suites, neither of which needs the network:
+
+```bash
+cd backtest-portfolio && npm run validate                        # look-ahead, costs, calendars, late listings
+node live-dashboard-portfolio/scripts/validate-tracker.mjs       # returns, fills, attribution, p-values, the record itself
+```
+
 When changing a formula, constant, or default, also:
 - Update [API.md](API.md) (if a signature/constant changed) and [ASSUMPTIONS.md](ASSUMPTIONS.md) (if model behavior changed). The [`docs-maintainer`](.claude/agents/docs-maintainer.md) agent can do this sweep.
 - Consider running the [`quant-math-reviewer`](.claude/agents/quant-math-reviewer.md) agent before committing.
@@ -56,7 +63,7 @@ When changing a formula, constant, or default, also:
 3. Verify the weights sum to ≈ 1.00 and every ticker exists in the snapshot.
 4. Bump `"updated"`, commit, and push → Vercel auto-redeploys.
 
-**Automated:** the `weekly-rebalance.yml` Action runs a **parallel config matrix** (all 10 configs) — each `portfolio-app/scripts/optimize.mjs --emit` job (same `src/math/` engine, no UI) writes only its config's 6 κ=0 streams to an artifact, then a merge job runs `live-dashboard-portfolio/scripts/merge-rebalances.mjs` to append every κ=0 stream's dated row **and synthesize the κ>0 variants** (post-hoc blend toward drift) into `portfolios.json`, then **commits directly to `main`** (no PR; the merge script fails the job if any weights are malformed, so bad data never pushes). Note: the **live** κ-sweep is this cheap post-hoc blend on stored κ=0 weights; separately, `refresh-views.yml` archives point-in-time analyst views weekly into `portfolio-app/data/view-history/` enabling a higher-fidelity κ-**replay** (re-optimize from archived inputs) — the two don't conflict.
+**Automated:** the `weekly-rebalance.yml` Action runs a **parallel config matrix** (all 10 configs) — each `portfolio-app/scripts/optimize.mjs --emit` job (same `src/math/` engine, no UI) writes only its config's 6 κ=0 streams to an artifact, then a merge job runs `live-dashboard-portfolio/scripts/merge-rebalances.mjs` to append every κ=0 stream's dated row **and synthesize the κ>0 variants** (post-hoc blend toward drift) into `portfolios.json`, then **commits directly to `main`** (no PR; the merge script fails the job if any weights are malformed, so bad data never pushes). The same workflow has a `second-test` job of nine more configs; if one of those fails, the original 300 streams still get their weights. Note: the **live** κ-sweep is this cheap post-hoc blend on stored κ=0 weights; separately, `refresh-views.yml` archives point-in-time analyst views weekly into `portfolio-app/data/view-history/` enabling a higher-fidelity κ-**replay** (re-optimize from archived inputs) — the two don't conflict.
 
 ## Commits
 
@@ -66,8 +73,9 @@ When changing a formula, constant, or default, also:
 ## Verification checklist before a PR
 
 - [ ] Reviewed the diff — `code-reviewer` agent for app code, [`quant-math-reviewer`](.claude/agents/quant-math-reviewer.md) for `src/math/`.
-- [ ] `node portfolio-app/scripts/validate-factors.mjs` runs clean (if you touched `src/math/`).
-- [ ] The affected app(s) build (`npm run build`) if you touched their source.
+- [ ] `node portfolio-app/scripts/validate-factors.mjs` runs clean (if you touched `src/math/`). The backtester imports that code, so run its suite too.
+- [ ] `npm run validate` in `backtest-portfolio/` or `validate-tracker.mjs` runs clean (if you touched either engine).
+- [ ] The affected app(s) build (`npm run build`) if you touched their source. The site bundles all three, so also `npm run build --prefix workbench`.
 - [ ] Docs updated for any formula/constant/contract change.
 - [ ] No hand-edits to generated `live-market-snapshot.json`.
 - [ ] `portfolios.json` weights sum to ≈ 1.00 and tickers resolve.

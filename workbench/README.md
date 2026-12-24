@@ -1,7 +1,8 @@
-# IDX Portfolio Workbench
+# The public site
 
-The optimizer and the backtester on **one deployed site**, over an **editable ticker
-universe** fetched live from Yahoo Finance.
+All three apps on **one deployed site**, in four pages: **Walk-forward** (the live test, and the
+opening page), **Optimizer**, **Backtest** and **Universe**. The last three work on an **editable
+ticker universe** fetched live from Yahoo Finance.
 
 ```bash
 npm install && npm install --prefix workbench
@@ -9,8 +10,8 @@ npm run dev --prefix workbench                  # :5176
 ```
 
 **Where the dependencies live.** `react`, `react-dom` and `recharts` are declared in the
-**repo-root** `package.json`, not here. This app bundles source from `portfolio-app/` and
-`backtest-portfolio/`, which have no `node_modules` on a clean checkout — their bare
+**repo-root** `package.json`, not here. This app bundles source from `portfolio-app/`,
+`backtest-portfolio/` and `live-dashboard-portfolio/`, which have no `node_modules` on a clean checkout — their bare
 imports resolve by walking up to the root. Declaring the same packages in
 `workbench/package.json` would give workbench files a second copy that sibling files don't
 see: two Reacts in one bundle, i.e. `Invalid hook call` at runtime. `resolve.dedupe` in
@@ -22,22 +23,28 @@ the Vite dev server mounts from the same handler files Vercel runs in production
 
 ## What it is (and isn't)
 
-This app **composes** the two existing apps; it does not fork them.
-[`src/Shell.jsx`](src/Shell.jsx) imports `portfolio-app/src/App.jsx` and
-`backtest-portfolio/src/App.jsx` in place and passes each one its data as a prop. Both
-still run standalone against their static files:
+This app **composes** the three existing apps; it does not fork them.
+[`src/Shell.jsx`](src/Shell.jsx) imports each app's `src/App.jsx` in place and passes it its
+data as props. All three still run standalone against their own files:
 
-| | Standalone | Inside the workbench |
+| | Standalone | On this site |
 |---|---|---|
+| Walk-forward | fetches `/live-market-snapshot.json` and `/portfolios.json` | receives `snapshot` and `portfolios` from `/live-record.json` |
 | Optimizer (`:5173`) | fetches `/live-market-snapshot.json` | receives a `snapshot` prop |
-| Backtester (`:5174`) | fetches `/backtest-history.json` | receives a `history` prop |
+| Backtester (`:5174`) | fetches `/backtest-history.json` | receives a `history` prop, and dated analyst targets from `/api/views` |
+
+The opening page needs only `/live-record.json`: the live test's two data files, packed into one by
+`vite.config.js` at build time (served fresh in dev). The other pages' code and data load when one
+of them is first opened. Pages live in the address (`#walk-forward`, `#optimizer`, `#backtest`,
+`#universe`), so each can be linked to.
 
 Because [`src/universe/marketDataClient.js`](src/universe/marketDataClient.js) rebuilds
-those **exact JSON contracts** from the API payloads, neither engine's math changed.
+those **exact JSON contracts** from the API payloads, no engine's math changed.
 
 ## Editing the universe
 
-The UNIVERSE tab edits the ticker list. Edits are **local to the browser**
+The Universe page edits the ticker list the optimizer and the backtest run on. The live test keeps
+its own. Edits are **local to the browser**
 (`localStorage`) and never touch the repo.
 
 The default comes from `UNIVERSE_JK` in
@@ -52,12 +59,9 @@ Adding a name calls `/api/resolve` to validate it, then `/api/ticker` for its hi
 Payloads are memoised per symbol, so **removing a ticker costs zero requests and adding
 one costs exactly one** — the rest of the universe is reused.
 
-The Reference-backtest panel is **empty on the deployed site**, by design. Those artifacts
-are local and gitignored upstream — a committed tearsheet is just a stale copy that goes
-out of date the moment a ticker changes, which is doubly true here where the universe is
-editable. Generate one locally with `npm run backtest` (or the panel's Regenerate button
-under `npm run dev` in `backtest-portfolio/`). The live explorer above it is the part that
-tracks your universe.
+The backtester's Reference panel is **left out on this site**. It shows results precomputed on
+one machine for one stock list, and here the list is editable. Run `backtest-portfolio/` on its
+own to use it.
 
 ## The API (`../api/`)
 
@@ -66,13 +70,13 @@ tracks your universe.
 | `GET /api/ticker?symbol=BBCA.JK` | One name: weekly + full daily bars (with `dollarVol`), θ-decay vol, analyst targets, sector, shares out |
 | `GET /api/benchmark` | IHSG (`^JKSE`) weekly |
 | `GET /api/rf` | The BI-Rate archive — `current` **and** the dated `history` |
+| `GET /api/views?tickers=BBCA,TLKM&from=2015-08-01` | Dated 12-month analyst targets for the backtest, for those names, from `from` on (plus the 26 before it, which the quality check reads) |
 | `GET /api/resolve?symbol=VKTR` | Cheap existence/name/sector check for the Add-ticker input |
 
 One name is ~800 ms and ~130 KB, so a 25-name universe loads in ~5 s at concurrency 5.
 Responses carry `s-maxage=3600, stale-while-revalidate=3600`: on a **public** deployment
 the edge cache — not Yahoo — serves repeat visits, and nobody is ever handed data more
-than two hours old. The nav shows the newest bar date, so whatever you get is dated
-on screen.
+than two hours old. Every page says how far its data goes.
 
 **On "why is this not today's price?"** Yahoo publishes only *settled* bars, so the newest
 daily close is normally the **previous** IDX session.
@@ -103,4 +107,15 @@ subdirectory — `workbench/` imports from both sibling app directories, and `/a
 at the root for Vercel to discover it). Everything else is in
 [`../vercel.json`](../vercel.json).
 
-The existing `live-dashboard-portfolio` Vercel project is separate and unaffected.
+Every push to `main` redeploys, including the automated ones: daily prices and weekly weights
+reach the opening page because the build packs them into `/live-record.json`.
+
+**Before sharing the link**, redraw the preview picture that LinkedIn and others show. It is a
+static file with its date on it, and does not update itself:
+
+```bash
+npm run share-image --prefix workbench          # writes public/og.png; needs Google Chrome
+```
+
+`live-dashboard-portfolio/` can still be deployed as a project of its own, with the walk-forward
+page alone.

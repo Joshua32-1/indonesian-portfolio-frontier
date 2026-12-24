@@ -6,27 +6,30 @@ A look-ahead-free, cost-aware walk-forward backtest of the optimizer's **constru
 
 ## What this does and does NOT test
 
-The optimizer's edge has three layers. Only two are backtestable here:
+The optimizer's edge has three layers, and all three can be tested here:
 
 | Layer | Backtestable? | Validated by |
 |-------|---------------|--------------|
 | **Risk machinery** — trailing ρ + theta-decay σ + Ledoit-Wolf Σ | ✅ | this backtest |
 | **Structure** — BL-equilibrium prior, tail-aware/CVaR objective, constraints | ✅ | this backtest |
-| **Alpha signal** — analyst price-target views | ✅ *with `VIEWS=`* | this backtest **and** the live forward-test |
+| **Alpha signal** — analyst price targets, past-year returns | ✅ *a choice on the page, or `VIEWS=`* | this backtest **and** the live forward-test |
 
 ### The signal axis (`VIEWS=`)
 
-The alpha signal used to be un-backtestable: only today's targets existed, so applying them to the past would have been look-ahead. That changed with [`portfolio-app/data/analyst-views.json`](../API.md#3b-analyst-viewsjson--the-point-in-time-target-archive-backtest-μ-signal) — a **15-year weekly archive of point-in-time 12-month consensus targets** (2011-08 → present, **86 names** — the 25 core-tier names plus the LQ45 and broad-IHSG tiers). Every lookup is strictly as-of (`date <= t`), so a 2018 rebalance sees the consensus as it stood in 2018.
+The alpha signal used to be un-backtestable: only today's targets existed, so applying them to the past would have been look-ahead. That changed with [`portfolio-app/data/analyst-views.json`](../API.md#3b-analyst-viewsjson--the-point-in-time-target-archive-backtest-μ-signal) — a **15-year weekly archive of point-in-time 12-month consensus targets** (2011-08 → 2026-09, **126 names** — the 25 core-tier names, the LQ45 and broad-IHSG tiers, and 40 former LQ45 members). Every lookup is strictly as-of (`date <= t`), so a 2018 rebalance sees the consensus as it stood in 2018.
 
 μ now has **two independent axes that compose**:
 
 | Axis | Values | What it sets |
 |------|--------|--------------|
 | `PRIOR=` | `cap` · `shrunk` · `equal` · `none` | the **anchor** — the BL equilibrium π reverse-optimized from reference weights, or none |
-| `VIEWS=` | `off` · `analyst` · `hybrid` · `sample` | the **signal** — where each name's expected return comes from |
+| `VIEWS=` | `off` · `analyst` · `sample` · `both` · `hybrid` | the **signal** — where each name's expected return comes from |
 
-- `off` — no signal. μ *is* the anchor. **This is the historical default and it is a tautology worth knowing about:** max-Sharpe on π alone returns the prior weights identically, since `w ∝ Σ⁻¹(π − r_f·1) = Σ⁻¹δΣw_prior ∝ w_prior`. With `PRIOR=cap VIEWS=off`, the "Max-Sharpe" curve *is* the cap-weighted book — every tilt you see comes from the tail penalty, the caps and κ, never from μ.
+The page calls them **Prior** (market cap, half and half, equal weight, no prior) and **Expected return** (prior only, analyst targets, 1-year return, analysts + 1-year, analysts else 1-year). It opens on analyst targets with the market-cap prior; the scripts default to `VIEWS=off`.
+
+- `off` — no signal. μ *is* the anchor. **This is the scripts' default and it is a tautology worth knowing about:** max-Sharpe on π alone returns the prior weights identically, since `w ∝ Σ⁻¹(π − r_f·1) = Σ⁻¹δΣw_prior ∝ w_prior`. With `PRIOR=cap VIEWS=off`, the "Max-Sharpe" curve *is* the cap-weighted book — every tilt you see comes from the tail penalty, the caps and κ, never from μ.
 - `analyst` — point-in-time targets where the archive covers a name; uncovered names stay at the anchor (ω → ∞, i.e. no opinion).
+- `both` — targets and the trailing 1-year mean as two views with equal say. A name with only one of them uses that one.
 - `hybrid` — targets where available, **trailing 1-year sample mean everywhere else**, so every name always carries an expected return.
 - `sample` — trailing sample mean for every name. With `PRIOR=none` this reproduces plain Markowitz exactly (and is bit-identical to `VIEWS=off PRIOR=none`, which is the regression check on the plumbing).
 
@@ -65,11 +68,14 @@ VIEWS=hybrid npm run backtest        # …with the analyst signal on (see "The s
 TAU=0.10 VIEWS=hybrid npm run backtest   # …and a looser BL anchor (trusts targets more)
 npm run sweep       # node scripts/sweep-configs.mjs — config search for a stock selection
 UNIVERSE=BBCA,BBRI,… npm run sweep       # …for the names you actually care about
-npm run dev         # Vite dev server; renders the precomputed strategy panel + a live
-                    #   min-variance explorer that recomputes as you toggle the universe
+npm run validate    # node scripts/validate-engine.mjs — does the engine cheat, and does it add up?
+                    #   Made-up prices, no network. Run it after any change to src/backtestEngine.js
+npm run survivorship  # node scripts/survivorship.mjs — how much of a result is hindsight in the stock
+                    #   list → src/survivorship.json. Needs public/backtest-history-pit.json
+npm run dev         # the page, on :5174
 ```
 
-The strategy backtest optimizes the production objective per rebalance × per κ × per frequency — too heavy to recompute live — so it is **precomputed** to `public/backtest-results.json` and rendered statically. The lightweight min-variance/equal-weight/IHSG comparison stays live for universe exploration.
+The page computes **one setup at a time, in the browser**, for whatever stocks are switched on: about a second for Max Sharpe, several for the tail-aware strategies. It then fills in the other strategies, other expected-return sources and other start weeks for comparison. `npm run backtest` instead precomputes every strategy × frequency × κ on longer searches into `public/backtest-results.json`, which the Reference panel shows when this app runs on its own.
 
 ## Transaction-cost model
 
@@ -79,7 +85,7 @@ Costs are charged on **drift-adjusted turnover** (the book is moved from drifted
 - **Brokerage**, asymmetric: buy ≈ **0.15%**, sell ≈ **0.25%** (the sell leg carries the IDX transaction levy + final tax).
 - A **flat per-side fallback** (~35 bps) applies when a snapshot predates the dollar-volume field.
 
-All headline curves and metrics are **net of costs**; gross Sharpe is shown alongside so the drag is explicit. Constants live in `COST` in [src/backtestEngine.js](src/backtestEngine.js).
+Curves and metrics open **net of costs**, with a switch to before costs. Constants live in `COST` in [src/backtestEngine.js](src/backtestEngine.js).
 
 ## Reported statistics
 
@@ -87,7 +93,9 @@ Net-of-cost, vs IHSG: annualized return/vol, Sharpe (net + gross), max drawdown,
 
 ## Limitations
 
-- Machinery-only (no analyst signal — see above).
-- Survivorship bias: the universe is the currently-liquid IDX large-caps.
+The full list, with numbers, is in [ASSUMPTIONS.md](../ASSUMPTIONS.md#backtest). The ones that matter most:
+
+- **Hindsight.** The stocks were chosen today. Rerun on the LQ45 members as they were at each date, no signal beats the index. The page shows that study next to its own result.
+- **Start week.** A quarterly walk can start in any of 13 weeks, and the choice moves the result by several points a year.
 - Cap-weight approximation: the equilibrium prior uses current shares-outstanding (Yahoo exposes no history) × point-in-time price.
 - Sample length: even ~15 years of weekly data gives limited statistical power; read the t-stat with appropriate humility.

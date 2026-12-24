@@ -1,6 +1,8 @@
 # Vercel setup — live-dashboard-portfolio
 
-Deploy only the tracker (not the optimizer). Repo: `Joshua32-1/indonesian-portfolio-frontier`.
+> The public site is now all four pages in one project, built from the **repo root**: see [workbench/README.md](../workbench/README.md#deploying). This guide is for hosting the walk-forward page alone.
+
+Repo: `Joshua32-1/indonesian-portfolio-frontier`.
 
 ---
 
@@ -38,11 +40,10 @@ Leave **Environment Variables** empty.
 
 Open the URL. You should see:
 
-- **IDX PORTFOLIO TRACKER** header
-- Chart with IHSG + portfolio lines
-- Weight table at the bottom
+- The heading **Can an optimizer beat the Indonesian stock market?**
+- The return so far next to IHSG and equal weight, then the chart
 
-If you see “Failed to load data”, check the browser Network tab for `live-market-snapshot.json` and `portfolios.json` (both should return 200).
+If you see “The live record could not be loaded”, check the browser Network tab for `live-market-snapshot.json` and `portfolios.json` (both should return 200).
 
 ### 6. Auto-deploy on push
 
@@ -96,4 +97,4 @@ For a monorepo, when linking, set the project root to this folder (not the repo 
 
 ## What not to deploy
 
-Do **not** point Vercel at `portfolio-app/` or the repo root — that is the optimizer, not the public dashboard.
+Do **not** point Vercel at `portfolio-app/` or `backtest-portfolio/`: on their own they need files that are generated locally. The repo root is fine, and deploys all four pages.

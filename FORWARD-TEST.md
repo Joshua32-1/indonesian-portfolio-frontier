@@ -13,7 +13,7 @@ The forward test is a **methodology matrix**, not a single strategy set. **300 l
 
 Each stream carries the fields `{ id, base, methodology, prior, tau, kappa, label, rebalances }` in `portfolios.json`. The optimizer is re-run weekly (per config) producing the κ=0 targets; the merge step then κ-expands each into the 5-κ axis and appends a dated rebalance row per stream. The live dashboard (`live-dashboard-portfolio`) tracks realized compounded returns continuously and computes the forward-test metrics described below.
 
-**Frequency (weekly/monthly/quarterly) and gross/net-of-cost are NOT stored** — they are **derived in the dashboard** from the stored daily streams (frequency by sub-sampling the rebalance schedule; net-of-cost via a liquidity-aware trailing-63 ADV model in `live-dashboard-portfolio/src/math/transactionCosts.js`, fed by the snapshot's `dollarVol` field). The dashboard exposes Methodology / Prior / τ / κ / Frequency / Cost selectors to slice the matrix.
+**Frequency (weekly/monthly/quarterly) and gross/net-of-cost are NOT stored** — they are **derived in the dashboard** from the stored daily streams (frequency by sub-sampling the rebalance schedule; net-of-cost via a liquidity-aware trailing-63 ADV model in `live-dashboard-portfolio/src/math/transactionCosts.js`, fed by the snapshot's `dollarVol` field). So is the close trades are assumed to fill at. The page picks a stream by Strategy / Model / Prior / τ / κ and scores it by Rebalance / Returns / Trades fill at.
 
 This is a genuine **out-of-sample** test — the optimizer was built and calibrated before 2026-06-30, and no in-sample data after that date is used to tune it.
 
@@ -73,6 +73,8 @@ first trading bar — as a **parallel config matrix**:
    synthesize the κ>0 variant rows** (post-hoc blend toward drift) — 300 streams in one shot.
 4. **Commits `portfolios.json` directly to `main`** (no PR). The push auto-redeploys Vercel.
 
+A separate `second-test` job runs the nine configurations of the [second test](#second-test-where-should-expected-returns-come-from). The merge waits for it, but if any of its configurations fails, the original 300 streams still get their weights. If one of the original 10 fails, nothing is merged and every stream keeps its previous weights. That happened once, on 25 October 2026, when GitHub shut down one of the machines.
+
 The **full 10-config matrix runs every week** (κ-expanded to 300 streams in the merge step).
 For a local recompute, re-seed via [`portfolio-app/scripts/seed-forward-matrix.mjs`](portfolio-app/scripts/seed-forward-matrix.mjs)
 (sequential, resumable).
@@ -111,7 +113,7 @@ locally to preview:
 
 ```bash
 cd portfolio-app
-npm run fetch-snapshot
+npm run fetch-snapshot:forward   # the pinned stocks; the research list lacks some of them
 node scripts/optimize.mjs --dry-run                          # legacy-PERT preview, no write
 node scripts/optimize.mjs --methodology bl --prior-mode cap --tau 0.03 --dry-run
 node scripts/optimize.mjs --dry-run --iterations 2000 --paths 100   # fast smoke test
@@ -122,6 +124,8 @@ node scripts/optimize.mjs --dry-run --iterations 2000 --paths 100   # fast smoke
 - `--prior-mode cap|shrunk|equal` — BL equilibrium prior (`bl` only); `cap` is identity
   (byte-identical to no flag), `equal` = 1/n, `shrunk` = 0.5·cap + 0.5·equal.
 - `--tau <n>` — overrides `factorConfig.tau` for the BL posterior (`bl` only).
+- `--signal analyst|trailing1y|both` — where expected returns come from (`bl` only). Marks the run as part of the second test; needs a `--monday-weeks` snapshot.
+- `--max-weight <fraction>` — limit per stock, over `optimizer-config.json`. The second test uses 0.20.
 - `--emit <file>` — write this config's streams to an artifact (for the cron's merge
   step) instead of appending `portfolios.json`. Emitted ids are the κ=0 targets tagged
   `<base>@<configTag>`; the merge step derives the κ>0 (`-k<KK>`) variants.
@@ -147,17 +151,19 @@ git push
 
 ## How to read the dashboard metrics
 
-Open the live dashboard (deployed on Vercel). Use the **Methodology / Prior / τ / κ / Frequency / Cost** selectors at the top to choose a matrix slice — the **Performance Metrics** table then shows one row per **variant** for the selected config (PERT ignores Prior/τ; BL slices by prior + τ; both slice by κ), at the selected rebalance frequency, gross or net of cost.
+Open the site; the walk-forward page comes first. **Strategy / Model / Prior / τ / κ** at the top choose a stream, and the **Six strategies, same model** table shows one row per **variant** for that model (PERT ignores Prior/τ; BL slices by prior + τ; both slice by κ). **Rebalance / Returns / Trades fill at** set how everything on the page is scored.
+
+The page also says whether the lead could be luck (stationary bootstrap, and a test that allows for picking the best of 300), where each hypothesis stands, and how much of the lead is dividends, the choice of stocks and the optimizer's weights. It gives no verdict before 2027-06-30.
 
 | Column | What it measures | How to interpret |
 |--------|----------------|-----------------|
-| **Total Return** | Cumulative compounded return since 2026-06-30, indexed from 100 | Simple comparison; not risk-adjusted |
-| **Ann. Return** | CAGR over the observation window | Comparable across strategies; meaningful after ~63 trading days |
-| **Ann. Vol** | Daily std dev × √252 | Lower is not always better — read alongside Sharpe |
-| **Sharpe** | `mean(e_t)/sd(e_t) × √252`, where `e_t` = daily return − daily BI-Rate | **Primary H1 metric.** > 1.0 is strong for IDX equities; > IHSG Sharpe = outperformance. **Not** reconstructible from the Ann. Return and Ann. Vol columns — those stay geometric while this is a moment ratio of the excess series |
-| **Max DD** | Largest peak-to-trough decline | **H2 metric.** Compare tail-10/20/35/50 values during IDX drawdowns |
-| **Tracking Error** | Annualized std dev of (portfolio daily return − IHSG daily return) | Active-bet sizing; high TE = large active bets vs the index |
-| **Info Ratio** | (Portfolio ann. return − IHSG ann. return) / Tracking Error | Active-bet efficiency; > 0.5 after 12 months is a reasonable target |
+| **Return** | Cumulative compounded return since 2026-06-30, indexed from 100 | Simple comparison; not risk-adjusted |
+| **Per year** | CAGR over the observation window | Comparable across strategies; meaningful after ~63 trading days |
+| **Volatility** | Daily std dev × √252 | Lower is not always better — read alongside Sharpe |
+| **Sharpe** | `mean(e_t)/sd(e_t) × √252`, where `e_t` = daily return − daily BI-Rate | **Primary H1 metric.** > 1.0 is strong for IDX equities; > IHSG Sharpe = outperformance. **Not** reconstructible from the Per year and Volatility columns — those stay geometric while this is a moment ratio of the excess series |
+| **Worst fall** | Largest peak-to-trough decline | **H2 metric.** Compare tail-10/20/35/50 values during IDX drawdowns |
+| **Tracking error** | Annualized std dev of (portfolio daily return − IHSG daily return) | Active-bet sizing; high TE = large active bets vs the index |
+| **Information ratio** | (Portfolio ann. return − IHSG ann. return) / Tracking Error | Active-bet efficiency; > 0.5 after 12 months is a reasonable target |
 
 **Note on short-horizon noise**: Annualized metrics amplify daily noise when fewer than ~63 trading days have elapsed. A 2% move over 10 trading days annualizes to ≈ 68%. The numbers are mathematically correct but should not be read as stable estimates until ~September 2026.
 
@@ -184,6 +190,50 @@ These rules protect the integrity of the out-of-sample test:
 
 ---
 
+## Second test: where should expected returns come from?
+
+**Status: ready, not started.** All 300 streams above take their expected returns from analyst price targets. The second test asks whether that was the right choice. It runs next to the first test and changes nothing in it.
+
+| Signal | Expected return comes from |
+|---|---|
+| `analyst` | 12-month analyst price targets. This is the control: the first test's inputs, on aligned weeks |
+| `trailing1y` | Each stock's average return over the past year |
+| `both` | The two as separate views with equal say |
+
+There are 54 streams: 3 signals × 3 priors (cap, shrunk, equal) × the 6 variants, all at τ = 0.03 and κ = 0. Their ids are `<base>@<signal>-<prior>-t03`. Two more things differ from the first test, and they are the same for all three signals:
+
+- **At most 20% in one stock.** Without a limit, the 1-year signal put 80% in AADI and 20% in LSIP.
+- **Aligned weekly bars** (`npm run fetch-snapshot:forward -- --monday-weeks`). See [the fault below](#known-fault-mismatched-weeks).
+
+**Start.** The first weekly run on `main` in which all nine configurations arrive with valid weights creates the streams, and its date is their inception. Nothing is backfilled. Merging the `second-test` job into `main` therefore starts the test at the next weekly run. After that, a configuration that does not arrive keeps its weights until the next run.
+
+**Predictions** (draft, to be confirmed before the start). For Max Sharpe with the market-cap prior, judged on the Sharpe ratio 12 months after inception, after costs, with fills at the next close:
+
+- **S1:** analyst targets beat the 1-year return.
+- **S2:** analyst targets on their own beat the two together.
+
+Both come from the quarterly backtest that uses the LQ45 members as they were at the time (September 2016 to December 2026, after costs). There, Max Sharpe returned −0.7% a year on analyst targets, −9.0% on both and −10.5% on the 1-year return.
+
+## Known fault: mismatched weeks
+
+Yahoo starts weekly bars on the weekday of the first date requested. The first test's fetch asks from Saturday 2011-01-01. For 19 of the 25 stocks and IHSG that gives bars stamped Friday, and for BIRD, SIDO, CMRY, NCKL, MDKA and AADI bars stamped Sunday. The two groups are then paired one week apart, so the optimizer sees almost no correlation between them (0.00 on 2026-06-30, where daily prices say 0.20).
+
+Replaying the record shows what this changed, from 2026-06-30 to 2026-12-18, after costs, with fills at the next close:
+
+| | Mismatched weeks | Aligned weeks |
+|---|---|---|
+| Max Sharpe (cap prior, τ 0.03) | +3.9% | +4.8% |
+| Min variance | +2.8% | +1.3% |
+
+The fault was found in December 2026. The first test keeps its mismatched weeks, so that its rules stay the same from inception to verdict. The second test uses aligned weeks.
+
+## Scoring log
+
+Changes in how the page scores the record. The weights in `portfolios.json` are not affected.
+
+- **December 2026, returns.** The page now adds up weighted simple returns, which is what a portfolio earns. It used weighted log returns before, which put results about 2 points too low.
+- **December 2026, fills.** The page now opens on fills at the first close on or after the effective date. The original rule, the last close before it, is still there to choose. To 21 December, Max Sharpe is at +4.1% under the new rule and +5.6% under the original.
+
 ## Migration log — deliberate history replacements
 
 The append-only guardrails above hold for routine operation. On rare occasions a **correctness fix in the optimizer math** invalidates already-seeded weights; when that happens the *entire* matrix is re-seeded from archived inputs as a single documented migration (not a backfill of new dates). Each such event is logged here.
@@ -206,11 +256,12 @@ A whole-repo quant audit found two return-biasing bugs (fixed in commit `ae42d0b
 ```
 Inception:      2026-06-30
 Matrix:         300 streams = 10 configs × 6 variants × 5 κ  (id = <base>@<configTag>[-k<KK>])
+Second test:    54 streams = 3 signals × 3 priors × 6 variants  (id = <base>@<signal>-<prior>-t03), not started
 Variants:       max-sharpe, min-var, tail-10, tail-20, tail-35, tail-50
 Configs:        pert + BL × prior{cap,shrunk,equal} × τ{0.01,0.03,0.10}
 Kappa:          {0, 0.1, 0.25, 0.5, 0.75} — post-hoc turnover blend (κ=0 = full rebalance)
-Derived:        frequency {weekly,monthly,quarterly} + gross/net — computed in dashboard
-BI-Rate (rf):   5.75% (portfolios.json → riskFreeRate: 0.0575)
+Derived:        frequency {weekly,monthly,quarterly}, gross/net, fill {next,prior} close — computed in the page
+BI-Rate (rf):   dated series in portfolios.json (riskFreeRateSeries); 6.25% since 2026-12-16
 Rebalance:      Automated weekly auto-commit to main, Sundays 12:00 UTC — parallel config
                 matrix (optimize.mjs --emit per config → merge-rebalances.mjs → push to main)
 CI snapshot:    Weekdays 11:00 UTC (18:00 WIB) via .github/workflows/refresh-dashboard.yml
