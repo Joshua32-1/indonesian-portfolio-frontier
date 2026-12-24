@@ -5,6 +5,7 @@
 
 import { isFactorModelActive } from './factorConfig.js';
 import { computeDispersion } from './returns.js';
+import { SIGNALS, trailingMeanReturns, averageViews } from './returnSignals.js';
 
 /** In-place Gauss-Jordan inversion. Returns null if singular. */
 function invertMatrix(matrix) {
@@ -150,8 +151,34 @@ export function blackLittermanPosterior({ pi, Q, omega, covMatrix, tau }) {
 }
 
 /**
+ * Ω for a signal, and how to turn one draw of analyst returns into that signal's views.
+ *
+ *   'analyst'     the draw itself, with its coverage- and dispersion-based Ω (viewsFrom: null)
+ *   'trailing1y'  each stock's past year. One source and no range, so ω = omegaScale·Σᵢᵢ. It is
+ *                 a single number per stock, the same on every path.
+ *   'both'        the average of the two, each trusted as much as the analyst view would be
+ */
+function signalViews(signal, assets, covMatrix, cfg, maxAnalysts) {
+  if (!SIGNALS.includes(signal)) throw new Error(`Unknown signal "${signal}" (expected ${SIGNALS.join(' | ')}).`);
+  const analystOmega = computeViewUncertainty(assets, covMatrix, cfg, maxAnalysts);
+  if (signal === 'analyst') return { omega: analystOmega, viewsFrom: null };
+
+  const pastYear = trailingMeanReturns(assets, covMatrix);
+  if (signal === 'trailing1y') {
+    const { Q, omega } = averageViews([pastYear], computeViewUncertainty(assets.map(() => ({})), covMatrix, cfg, 1));
+    const views = Q.map(q => q ?? 0);   // no history ⇒ ω is NO_VIEW, so the value is ignored
+    return { omega, viewsFrom: () => views };
+  }
+  // Which stocks have which views never changes, so neither does Ω. Only Q moves with the draw.
+  const { omega } = averageViews([assets.map(() => 0), pastYear], analystOmega);
+  return { omega, viewsFrom: draw => averageViews([draw, pastYear], analystOmega).Q };
+}
+
+/**
  * Build BL context for Monte Carlo: π, Ω, and precomputed posterior precision
  * so each path only applies the view-dependent Ω⁻¹Q term (no matrix inversion).
+ *
+ * @param {string} [args.signal='analyst'] one of SIGNALS (returnSignals.js)
  */
 export function buildBlackLittermanContext({
   assets,
@@ -160,21 +187,22 @@ export function buildBlackLittermanContext({
   factorConfig,
   maxAnalysts,
   riskFreeRate,
+  signal = 'analyst',
 }) {
   const cfg = factorConfig ?? {};
   const pi = computeEquilibriumReturns(covMatrix, capWeights, { riskFreeRate });
-  const omega = computeViewUncertainty(assets, covMatrix, cfg, maxAnalysts);
+  const { omega, viewsFrom } = signalViews(signal, assets, covMatrix, cfg, maxAnalysts);
   const tau = cfg.tau ?? 0.03; // matches DEFAULT_FACTOR_CONFIG.tau (IDX default)
   const useViews = cfg.useAnalystViews !== false;
 
   if (!useViews) {
-    return { pi, omega, tau, useViews, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
+    return { pi, omega, tau, useViews, viewsFrom, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
   }
 
   const tauSigma = scaleMatrix(covMatrix, tau);
   const tauSigmaInv = invertMatrix(tauSigma);
   if (!tauSigmaInv) {
-    return { pi, omega, tau, useViews, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
+    return { pi, omega, tau, useViews, viewsFrom, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
   }
 
   const omegaInv = omega.map(w => (w > 1e-12 ? 1 / w : 1e12));
@@ -183,18 +211,22 @@ export function buildBlackLittermanContext({
   );
   const posteriorInv = invertMatrix(precision);
   if (!posteriorInv) {
-    return { pi, omega, tau, useViews, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
+    return { pi, omega, tau, useViews, viewsFrom, omegaInv: null, posteriorInv: null, priorPrecisionMu: null };
   }
 
   const priorPrecisionMu = matVecMul(tauSigmaInv, pi);
 
-  return { pi, omega, tau, useViews, omegaInv, posteriorInv, priorPrecisionMu };
+  return { pi, omega, tau, useViews, viewsFrom, omegaInv, posteriorInv, priorPrecisionMu };
 }
 
-/** Posterior μ for a single scenario view vector Q (fast path when context is precomputed). */
-export function computePosteriorReturns(Q, covMatrix, blContext) {
-  const { pi, omega, tau, useViews, omegaInv, posteriorInv, priorPrecisionMu } = blContext;
+/**
+ * Posterior μ for one draw of analyst returns (fast path when context is precomputed).
+ * A context built for another signal turns the draw into that signal's views first.
+ */
+export function computePosteriorReturns(analystQ, covMatrix, blContext) {
+  const { pi, omega, tau, useViews, viewsFrom, omegaInv, posteriorInv, priorPrecisionMu } = blContext;
   if (!useViews) return [...pi];
+  const Q = viewsFrom ? viewsFrom(analystQ) : analystQ;
 
   if (posteriorInv && priorPrecisionMu && omegaInv) {
     const rhs = priorPrecisionMu.map((v, i) => v + omegaInv[i] * Q[i]);

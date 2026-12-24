@@ -3,12 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IDX Portfolio Workbench</title>
+  <title>IDX Portfolio Frontier: a live test against the Indonesian stock market</title>
+  <meta name="description" content="A portfolio optimizer for Jakarta-listed stocks, tested live since June 2026 against the market index and an equal-weight portfolio, after trading costs. With the optimizer and backtester behind it." />
+  <meta name="theme-color" content="#050d1a" />
+  <link rel="canonical" href="%SITE_URL%/" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23338ced'/%3E%3Cpath d='M6 23c4-10 10-14 20-15' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="%SITE_URL%/" />
+  <meta property="og:site_name" content="IDX Portfolio Frontier" />
+  <meta property="og:title" content="Can an optimizer beat the Indonesian stock market?" />
+  <meta property="og:description" content="A live test since June 2026: weekly portfolios of Jakarta-listed stocks, committed to GitHub before they trade and scored after costs against the index and an equal-weight portfolio." />
+  <meta property="og:image" content="%SITE_URL%/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="preload" href="/live-record.json" as="fetch" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..600&family=JetBrains+Mono:wght@400;700;800&display=swap" rel="stylesheet" />
   <style>
-    html, body, #root { height: 100%; margin: 0; padding: 0; }
+    html, body { margin: 0; padding: 0; }
     body { background: #030A14; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>

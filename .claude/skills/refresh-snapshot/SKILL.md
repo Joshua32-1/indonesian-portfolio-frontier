@@ -19,14 +19,14 @@ npm run fetch-snapshot:forward  # PINNED forward-test universe — required befo
 
 Writes `portfolio-app/data/live-market-snapshot.json` either way — the flag only selects which ticker list is fetched (see `portfolio-app/data/universe.js`). Use `:forward` for anything feeding the live forward test; `optimize.mjs` aborts if a pinned name is missing from the snapshot. The point-in-time `view-history/` capture is written **only** in `:forward` mode.
 
-## Dashboard (lean snapshot, ~14 KB, daily adjusted closes only — normally CI does this)
+## Dashboard (lean snapshot: daily closes with and without dividends, and traded value — normally CI does this)
 
 ```bash
 cd live-dashboard-portfolio
 npm run fetch-snapshot          # node scripts/fetch-daily-snapshot.mjs
 ```
 
-Writes `live-dashboard-portfolio/data/live-market-snapshot.json`. CI already runs this on weekdays (`refresh-dashboard.yml`) — only run by hand if you need an off-cycle refresh.
+Writes `live-dashboard-portfolio/data/live-market-snapshot.json`. CI already runs this on weekdays (`refresh-dashboard.yml`) — only run by hand if you need an off-cycle refresh. It is all or nothing: if any stock or IHSG cannot be fetched after three tries it writes nothing and exits with an error.
 
 ## After fetching — validate
 

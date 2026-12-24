@@ -27,7 +27,7 @@ const CONCURRENCY = 5;
 const cache = new Map();
 
 /** History window shared by both contracts; mirrors HISTORY_START in api/_lib/yahoo.mjs. */
-const HISTORY_START = '2011-01-01';
+const HISTORY_START = '2011-01-03';
 
 export function cachedSymbols() {
   return [...cache.keys()];
@@ -132,6 +132,29 @@ export async function loadUniverse(symbols, { onProgress, signal, force = false 
   };
 }
 
+/**
+ * The analyst-target archive for a universe, from /api/views.
+ *
+ * LAZY by design. Only the Backtest tab reads it and it is the largest payload per name, so it
+ * is not folded into loadUniverse(). The caller fetches it when that tab is first opened.
+ *
+ * `from` clips the series server-side to the window a walk-forward will actually score.
+ * Resolves to null on any failure: a missing archive must degrade to "no analyst signal
+ * available", never break the page. The worker refuses to run a view mode without it, so
+ * a null here can't be mistaken for coverage.
+ */
+export async function loadViews(symbols, { from = null, signal } = {}) {
+  const bare = [...new Set(symbols.map(toBare))];
+  if (!bare.length) return null;
+  const qs = new URLSearchParams({ tickers: bare.join(',') });
+  if (from) qs.set('from', from);
+  try {
+    return await getJson(`/api/views?${qs}`, signal);
+  } catch {
+    return null;
+  }
+}
+
 // ── Contract adapters ─────────────────────────────────────────────────────────
 
 /**
@@ -217,5 +240,8 @@ export function dataAsOf({ tickers, generated }) {
     const ds = tickers.map(t => t[key]?.dates?.at(-1)).filter(Boolean).sort();
     return ds.length ? ds[ds.length - 1] : null;
   };
-  return { lastBar: newest('daily'), lastWeekly: newest('weekly'), fetchedAt: generated };
+  // A week opens at midnight on Monday in Jakarta, which is still Sunday in its UTC stamp.
+  const week = newest('weekly');
+  const lastFullWeek = week && new Date(Date.parse(week) + 86400000).toISOString().slice(0, 10);
+  return { lastBar: newest('daily'), lastFullWeek, fetchedAt: generated };
 }

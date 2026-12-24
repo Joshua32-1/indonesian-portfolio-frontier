@@ -33,7 +33,7 @@ Moves chosen weights from the optimizer into the dashboard's tracked history. Th
   ```
 - **Tickers are bare symbols** (`BBCA`, not `BBCA.JK`) and **every ticker exists** in `live-dashboard-portfolio/data/live-market-snapshot.json` assets.
 - `rebalances[]` stays sorted ascending by `effective`.
-- New strategy? Also add a colour entry in `live-dashboard-portfolio/src/App.jsx` `COLORS`.
+- New strategy? Also add its name and colour to `STRATEGIES` in `live-dashboard-portfolio/src/labels.js`.
 
 ## Point-in-time inputs (for future κ-replay)
 

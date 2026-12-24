@@ -1,8 +1,8 @@
-# IDX Portfolio Tracker — Live Dashboard
+# Walk-forward test — the live record and its page
 
-Minimal Vercel-hosted dashboard showing **indexed performance** of a **methodology matrix × κ** (300 streams = 10 configs × 6 variants × 5 κ) against IHSG, plus latest portfolio weights. The 6 variants are Max Sharpe, Min Variance, Tail λ=0.10/0.20/0.35/0.50; the 10 configs are `pert` (legacy PERT) + Black-Litterman × prior{cap,shrunk,equal} × τ{0.01,0.03,0.10}; κ ∈ {0,0.1,0.25,0.5,0.75} is a post-hoc turnover penalty.
+The opening page of the [public site](../workbench/), which also runs on its own from this folder. It shows the **indexed performance** of a **methodology matrix × κ** (300 streams = 10 configs × 6 variants × 5 κ) against IHSG and an equal-weight basket, whether the lead could be luck, what was predicted before the start, where the return came from, and what each strategy holds. The 6 variants are Max Sharpe, Min Variance, Tail λ=0.10/0.20/0.35/0.50; the 10 configs are `pert` (legacy PERT) + Black-Litterman × prior{cap,shrunk,equal} × τ{0.01,0.03,0.10}; κ ∈ {0,0.1,0.25,0.5,0.75} is a post-hoc turnover penalty. A [second test](../FORWARD-TEST.md#second-test-where-should-expected-returns-come-from) of 54 streams joins them on its first complete weekly run, and the page then gets a **Test** selector.
 
-**Methodology / Prior / τ / κ / Frequency / Cost** selectors slice the matrix. Rebalance **frequency** (weekly/monthly/quarterly) and **gross/net-of-cost** are **derived in-browser** (not stored): net-of-cost uses a liquidity-aware trailing-63 ADV model (`src/math/transactionCosts.js`) fed by the snapshot's `dollarVol`.
+**Strategy / Model / Prior / τ / κ** pick one stream. **Rebalance / Returns / Trades fill at** set how every stream is scored; they are **derived in-browser** (not stored). Trades fill at the next close by default, which someone could really have traded; the original protocol, the last close before the effective date, is one click away. Returns after costs use a liquidity-aware trailing-63 ADV model (`src/math/transactionCosts.js`) fed by the snapshot's `dollarVol`.
 
 ## Stack
 
@@ -13,6 +13,8 @@ Minimal Vercel-hosted dashboard showing **indexed performance** of a **methodolo
 ---
 
 ## Vercel deploy
+
+The public site is the whole repo in one project; see [workbench/README.md](../workbench/README.md#deploying). To host this page alone:
 
 1. Push this repo to GitHub.
 2. Create a new Vercel project → **Import** → select this repo.
@@ -50,7 +52,9 @@ A GitHub Action (`.github/workflows/refresh-dashboard.yml`) runs on weekdays at 
 1. Run `npm run fetch-snapshot` inside `live-dashboard-portfolio`.
 2. Commit and push the updated snapshot if changed → Vercel redeploys.
 
-The fetch script is self-contained in this folder. It uses `yahoo-finance2` `chart()` (not `historical()`) to avoid errors on unsettled recent bars, and drops any bar where `adjclose` is null. Yahoo typically lags 1–2 trading sessions before finalized adj closes are available. Each bar also carries **`dollarVol`** (raw close × volume, IDR) so the dashboard can compute the net-of-cost overlay.
+The fetch script is self-contained in this folder. It uses `yahoo-finance2` `chart()` (not `historical()`) to avoid errors on unsettled recent bars, and drops any bar where `adjclose` is null. Yahoo typically lags 1–2 trading sessions before finalized adj closes are available. Each bar also carries **`dollarVol`** (raw close × volume, IDR) for the trading-cost model and **`close`** (without dividends) for the step that shows how much of the lead is dividends.
+
+**It is all or nothing.** Every series gets three tries; if any is still missing, nothing is written and the job fails. A file without one stock would price it as idle cash and change every published return.
 
 To run locally:
 
@@ -60,14 +64,20 @@ npm run fetch-snapshot
 npm run dev
 ```
 
+After any change under `src/math/` or to the merge step, run the checks (no network):
+
+```bash
+node scripts/validate-tracker.mjs
+```
+
 ---
 
 ## Stitched history
 
 The chart **never resets** when you add a new rebalance. The index compounds continuously from `inception`:
 
-- Each daily bar: `index_t = index_{t-1} × exp(Σ w_i(t) · r_i,t)`
-- `w_i(t)` = the weight active on or before that bar's date
+- Each daily bar: `index_t = index_{t-1} × (1 + Σ w_i(t) · r_i,t − cost_t)`, with **simple** daily returns
+- `w_i(t)` = what the stream holds going into the bar. Under the default fill it takes a new row's weights at the first close on or after `effective`, then drifts with prices
 - Weekends and IDX holidays have no bar — the next trading day's return spans the full gap
 - Adding a new `effective` row only changes the **future slope** of the line; past values are identical
 
@@ -75,7 +85,7 @@ The chart **never resets** when you add a new rebalance. The index compounds con
 
 ## Matrix skeleton
 
-The 300-stream skeleton (10 configs × 6 variants × 5 κ) is generated by [`scripts/init-portfolios-matrix.mjs`](scripts/init-portfolios-matrix.mjs) (it refuses to run once any stream has rebalance rows, so it never wipes seeded weights). The axes live in [`scripts/lib/kappaExpand.mjs`](scripts/lib/kappaExpand.mjs). To add the κ>0 streams to an **already-seeded** file without wiping history, use [`scripts/add-kappa-streams.mjs`](scripts/add-kappa-streams.mjs) (additive) then [`scripts/backseed-kappa.mjs`](scripts/backseed-kappa.mjs) (one-shot history seed). Don't add/remove streams by hand mid-test. Colours are keyed by the stream **base** id in `src/App.jsx` (priors and κ variants share a base colour).
+The 300-stream skeleton (10 configs × 6 variants × 5 κ) is generated by [`scripts/init-portfolios-matrix.mjs`](scripts/init-portfolios-matrix.mjs) (it refuses to run once any stream has rebalance rows, so it never wipes seeded weights). The axes live in [`scripts/lib/kappaExpand.mjs`](scripts/lib/kappaExpand.mjs). To add the κ>0 streams to an **already-seeded** file without wiping history, use [`scripts/add-kappa-streams.mjs`](scripts/add-kappa-streams.mjs) (additive) then [`scripts/backseed-kappa.mjs`](scripts/backseed-kappa.mjs) (one-shot history seed). Don't add/remove streams by hand mid-test. Names and colours are keyed by the stream **base** id in `src/labels.js` (priors and κ variants share a base colour).
 
 ---
 

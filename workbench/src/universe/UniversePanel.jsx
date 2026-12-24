@@ -13,7 +13,10 @@ import { DEFAULT_SYMBOLS } from './UniverseContext.jsx';
 import { toBare } from '../../../portfolio-app/data/universe.js';
 
 const s = {
-  wrap: { maxWidth: 900, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 },
+  wrap: {
+    maxWidth: 900, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 14,
+    fontFamily: "'JetBrains Mono','Fira Code','Cascadia Code',monospace",
+  },
   panel: { background: '#07111E', border: '1px solid #0F2337', borderRadius: 8, padding: '16px 18px' },
   h: { fontSize: 11, fontWeight: 800, letterSpacing: 2, color: '#7DA8C7', marginBottom: 10 },
   note: { fontSize: 10, color: '#64748B', lineHeight: 1.6 },
@@ -106,7 +109,7 @@ export default function UniversePanel() {
           <div style={s.h}>DATA FRESHNESS</div>
           <div style={s.note}>
             Newest daily close <strong style={{ color: '#10B981' }}>{asOf.lastBar}</strong>
-            {' · '}weekly bars through <strong style={{ color: '#10B981' }}>{asOf.lastWeekly}</strong>
+            {' · '}last full week began <strong style={{ color: '#10B981' }}>{asOf.lastFullWeek}</strong>
             {' · '}fetched {new Date(asOf.fetchedAt).toLocaleString()}.
             <br />
             Yahoo publishes only <em>settled</em> bars, so the newest close is normally the

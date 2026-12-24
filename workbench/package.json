@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "share-image": "node scripts/make-share-image.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",

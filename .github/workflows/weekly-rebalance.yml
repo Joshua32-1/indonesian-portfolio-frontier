@@ -14,6 +14,10 @@ name: Weekly Rebalance
 # κ-expands every stream into the 5-κ axis {0,0.1,0.25,0.5,0.75} → 300 streams. κ is a cheap
 # post-hoc blend (no extra optimizer runs), so cost scales with configs (10), not configs×κ.
 #
+# SECOND TEST: nine more configs ask where expected returns should come from (FORWARD-TEST.md).
+# They run in their own job, on correctly aligned weekly bars. If any of them fails, the
+# original 300 streams still get their weights.
+#
 # GUARDRAIL: no human review gate — merge-rebalances.mjs FAILS the job (no push) if any
 # weight map doesn't sum to ~1 or references an unknown ticker/stream id, so malformed
 # weights never reach production. Review the auto-commit on main after the fact.
@@ -38,7 +42,7 @@ permissions:
 jobs:
   optimize:
     runs-on: ubuntu-latest
-    timeout-minutes: 120   # ~80 min/config at 100k iter / 10k paths
+    timeout-minutes: 120   # took ~80 min/config before the optimizer was made about 5x faster (Dec 2026)
     strategy:
       fail-fast: false
       matrix:
@@ -90,8 +94,52 @@ jobs:
           path: emit/weights-${{ matrix.config.tag }}.json
           retention-days: 3
 
+  second-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        signal: [analyst, trailing1y, both]
+        prior: [cap, shrunk, equal]
+    env:
+      TAG: ${{ matrix.signal }}-${{ matrix.prior }}-t03
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: portfolio-app/package-lock.json
+      - name: Install optimizer deps
+        working-directory: portfolio-app
+        run: npm ci
+      - name: Fetch fresh optimizer snapshot (pinned universe, aligned weeks)
+        working-directory: portfolio-app
+        run: npm run fetch-snapshot:forward -- --monday-weeks
+        env:
+          NODE_OPTIONS: '--max-old-space-size=2048'
+      - name: Optimize ${{ matrix.signal }} · ${{ matrix.prior }} → emit artifact
+        working-directory: portfolio-app
+        env:
+          NODE_OPTIONS: '--max-old-space-size=4096'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/emit"
+          ARGS="--methodology bl --signal ${{ matrix.signal }} --prior-mode ${{ matrix.prior }} --tau 0.03 --max-weight 0.20 --emit $GITHUB_WORKSPACE/emit/weights-$TAG.json"
+          [ -n "${{ github.event.inputs.effective }}" ] && ARGS="$ARGS --effective ${{ github.event.inputs.effective }}"
+          [ -n "${{ github.event.inputs.paths }}" ] && ARGS="$ARGS --paths ${{ github.event.inputs.paths }}"
+          echo "optimize.mjs $ARGS"
+          node scripts/optimize.mjs $ARGS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weights-${{ matrix.signal }}-${{ matrix.prior }}-t03
+          path: emit/weights-${{ matrix.signal }}-${{ matrix.prior }}-t03.json
+          retention-days: 3
+
   merge:
-    needs: optimize
+    needs: [optimize, second-test]
+    # Waits for both tests, but only the original one can stop the merge.
+    if: ${{ !cancelled() && needs.optimize.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

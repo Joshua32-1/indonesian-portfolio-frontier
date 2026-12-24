@@ -5,7 +5,8 @@
  *
  * Two optimisation modes:
  *   'tailAware'   — Sharpe(avg μ) − λ · (tailGap / σ_ref) − κ · turnover
- *   'avgMuSharpe' — legacy: Sharpe on average scenario returns (no tail penalty)
+ *   'avgMuSharpe' — legacy: Sharpe on average scenario returns (no tail penalty;
+ *                   the turnover penalty κ DOES apply — see buildRobustObjective)
  *
  * Anti-overfit design:
  *   • Optimizer uses a fixed subsample of scenarios (default 1 000 paths).
@@ -160,6 +161,38 @@ export function computeTailMetrics(returns, riskFreeRate) {
 }
 
 /**
+ * Returns w → tail gap (mean − CVaR 5%) of the portfolio's realized path returns: the number
+ * computeTailMetrics gives for computeRealizedPortfolioReturns, about ten times faster.
+ *
+ * A path's realized asset returns do not depend on the weights, so they are worked out once
+ * instead of on every call. The sums run in the same order as in those two functions, which
+ * makes the result equal to the last bit, and so every optimized weight too.
+ */
+function buildTailGap(scenarios, shockMatrix, sigDiag) {
+  const paths = scenarios.length;
+  const realized = sigDiag.map((varDiag, j) =>
+    Float64Array.from(scenarios, (means, t) => realizedSimpleReturn(means[j], shockMatrix[t][j], varDiag)));
+  const cut = Math.max(1, Math.floor(paths * 0.05));
+  const returns = new Float64Array(paths);
+
+  return (w) => {
+    returns.fill(0);
+    for (let j = 0; j < realized.length; j++) {
+      const weight = w[j], column = realized[j];
+      if (weight === 0) continue;
+      for (let t = 0; t < paths; t++) returns[t] += weight * column[t];
+    }
+    returns.sort();
+    let sum = 0, worst = 0;
+    for (let t = 0; t < paths; t++) {
+      sum += returns[t];
+      if (t === cut - 1) worst = sum;
+    }
+    return sum / paths - worst / cut;
+  };
+}
+
+/**
  * Builds the objective function used during robust portfolio optimisation.
  *
  * @param {{
@@ -180,7 +213,9 @@ export function computeTailMetrics(returns, riskFreeRate) {
  *                                        giving lognormal asset returns with E[r_j]=μ_j
  *                                        and correlated shocks matching Σ exactly.
  * }} opts
- * @returns {(w: number[]) => number}
+ * @returns {(w: number[], toBeat?: number) => number}  `toBeat` is optional: once the Sharpe
+ *   ratio alone cannot beat it, the function returns that ratio and skips the tail work,
+ *   because penalties only ever lower a score. Fine for "is this better?", not for a score.
  */
 export function buildObjectiveFn({
   mode,
@@ -194,31 +229,39 @@ export function buildObjectiveFn({
   turnoverPenalty = 0,
   realizationShocks = null,
 }) {
+  // κ is an OBJECTIVE-level cost, so it has to apply to BOTH modes. It previously lived only
+  // in the tailAware branch below, which left κ silently INERT for 'avgMuSharpe': a
+  // Max-Sharpe run accepted a turnover penalty, echoed it back in its params, and then
+  // optimized as though it were zero. Hoisted here so the two branches share one definition
+  // and cannot drift apart again.
+  //
+  // Null when κ = 0 or there is no incumbent book — the default — so both closures stay
+  // byte-identical to their pre-fix form whenever the penalty is off.
+  const turnoverCost = (turnoverPenalty > 0 && currentWeights)
+    ? (w) => turnoverPenalty * computeTurnover(w, currentWeights)
+    : null;
+
   if (mode === 'avgMuSharpe') {
     return (w) => {
       const risk = Math.sqrt(portfolioVariance(w, covMatrix));
-      return sharpeRatio(portfolioReturn(w, avgMeans), risk, riskFreeRate);
+      const baseSharpe = sharpeRatio(portfolioReturn(w, avgMeans), risk, riskFreeRate);
+      return turnoverCost ? baseSharpe - turnoverCost(w) : baseSharpe;
     };
   }
 
-  // Ito drift correction per asset: ln(1+μ) − Σᵢᵢ/2
-  const sigDiag = realizationShocks ? covDiag(covMatrix) : null;
+  const tailGapOf = tailPenalty > 0 && sigmaRef > 1e-10 && realizationShocks
+    ? buildTailGap(subsampleScenarios, realizationShocks, covDiag(covMatrix))
+    : null;
 
-  return (w) => {
+  return (w, toBeat = -Infinity) => {
     const risk = Math.sqrt(portfolioVariance(w, covMatrix));
     const baseSharpe = sharpeRatio(portfolioReturn(w, avgMeans), risk, riskFreeRate);
+    if (baseSharpe <= toBeat) return baseSharpe;
 
     let penalty = 0;
-    if (tailPenalty > 0 && sigmaRef > 1e-10 && realizationShocks) {
-      const rets = computeRealizedPortfolioReturns(w, subsampleScenarios, realizationShocks, sigDiag);
-      const { tailGap } = computeTailMetrics(rets, riskFreeRate);
-      penalty += tailPenalty * (tailGap / sigmaRef);
-    }
+    if (tailGapOf) penalty += tailPenalty * (tailGapOf(w) / sigmaRef);
 
-    if (turnoverPenalty > 0 && currentWeights) {
-      const oneWayTurnover = w.reduce((s, wi, i) => s + Math.abs(wi - (currentWeights[i] ?? 0)), 0) / 2;
-      penalty += turnoverPenalty * oneWayTurnover;
-    }
+    if (turnoverCost) penalty += turnoverCost(w);
 
     return baseSharpe - penalty;
   };

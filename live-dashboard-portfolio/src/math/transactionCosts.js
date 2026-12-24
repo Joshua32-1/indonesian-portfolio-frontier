@@ -6,12 +6,14 @@
  * build stays self-contained (no cross-app import). The COST constants + the
  * half-spread/fee formula are identical — keep them in sync if either changes.
  *
- * Forward net-of-cost convention: the tracker holds target weights (daily-
- * rebalanced to target, the gross convention), so turnover cost is charged only
- * at the explicit frequency-rebalance points (and the one-time inception
+ * Forward net-of-cost convention: under the protocol fill the tracker holds target
+ * weights (daily-rebalanced to target, the gross convention), so turnover cost is
+ * charged only at the explicit frequency-rebalance points (and the one-time inception
  * deployment from cash). Intra-period daily drift is assumed costless, matching
- * the gross curve. ADV (trailing average daily VALUE, IDR) drives the liquidity-
- * dependent half-spread; absent dollar-volume → flat per-side fallback.
+ * the gross curve. The strict fill (buildTrackerSeries `fill: 'next'`) lets holdings
+ * drift instead and charges the drifted → target trade. ADV (trailing average daily
+ * VALUE, IDR) drives the liquidity-dependent half-spread; absent dollar-volume →
+ * flat per-side fallback.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -56,26 +58,23 @@ export function trailingADV(priceHistory, asOfDate, window = COST.advWindow) {
   return cnt > 0 ? sum / cnt : null;
 }
 
+/** Cost of one name's trade: `delta` in portfolio-weight terms, `adv` its trailing ADV or null. */
+function tradeCost(delta, adv) {
+  const size = Math.abs(delta);
+  if (size < 1e-12) return 0;
+  if (!(adv > 0)) return size * (COST.flatPerSideBps / 1e4);
+  const fee = delta > 0 ? COST.feeBuyBps : COST.feeSellBps;
+  return size * (halfSpreadBps(adv) + fee) / 1e4;
+}
+
 /**
- * Cost (fraction of portfolio) to move from wPre → wTarget, both keyed by ticker.
- * Mirrors backtestEngine.rebalanceCost but ticker-keyed (the dashboard's shape).
- * advByTicker: { ticker: advIDR } or null/empty → flat per-side fallback.
+ * Cost (fraction of portfolio) to move from wPre → wTarget, both in one column order.
+ * Mirrors backtestEngine.rebalanceCost. `adv` is the trailing ADV per column; a null or
+ * missing entry falls back to the flat per-side cost.
  */
-export function rebalanceCostByTicker(wTarget, wPre, advByTicker = null) {
-  const tickers = new Set([...Object.keys(wTarget || {}), ...Object.keys(wPre || {})]);
+export function rebalanceCostVector(wTarget, wPre, adv = null) {
   let cost = 0;
-  for (const tk of tickers) {
-    const delta = (wTarget[tk] ?? 0) - (wPre[tk] ?? 0);
-    if (Math.abs(delta) < 1e-12) continue;
-    const adv = advByTicker ? advByTicker[tk] : null;
-    if (adv != null && adv > 0) {
-      const hs = halfSpreadBps(adv) / 1e4;
-      const fee = (delta > 0 ? COST.feeBuyBps : COST.feeSellBps) / 1e4;
-      cost += Math.abs(delta) * (hs + fee);
-    } else {
-      cost += Math.abs(delta) * (COST.flatPerSideBps / 1e4);
-    }
-  }
+  for (let k = 0; k < wTarget.length; k++) cost += tradeCost(wTarget[k] - wPre[k], adv?.[k] ?? null);
   return cost;
 }
 

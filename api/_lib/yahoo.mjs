@@ -18,6 +18,7 @@
  */
 
 import YahooFinance from 'yahoo-finance2'; // v3 — capitalised class import
+import { repairPrints } from '../../portfolio-app/src/math/pricePrints.js';
 
 /** One client per warm lambda: yahoo-finance2 caches its cookie+crumb on the instance. */
 export const yahooFinance = new YahooFinance({
@@ -27,8 +28,14 @@ export const yahooFinance = new YahooFinance({
 /** IDX market calendar — every end date is resolved on Jakarta time, not local/UTC. */
 const JAKARTA_TZ = 'Asia/Jakarta';
 
-/** Pull history from here; Yahoo returns from each name's actual listing onward. */
-export const HISTORY_START = '2011-01-01';
+/**
+ * Pull history from here; Yahoo returns from each name's actual listing onward.
+ *
+ * KEEP THIS A MONDAY. Yahoo starts every weekly bar on this date's weekday, except for names
+ * listed after it, whose bars start on Monday. From Saturday 2011-01-01, 19 of the 25 forward-test
+ * names came back with bars that close a week later than the other six they are correlated with.
+ */
+export const HISTORY_START = '2011-01-03';
 
 /** Jakarta Composite Index (IHSG) — the benchmark both apps overlay. */
 export const BENCHMARK_TICKER = '^JKSE';
@@ -165,7 +172,8 @@ export function serialize(history, isoEnd, { withDollarVol = false } = {}) {
       dollarVol.push(Math.round((px ?? 0) * (row.volume ?? 0)));
     }
   }
-  return withDollarVol ? { dates, adjClose, dollarVol } : { dates, adjClose };
+  const prices = { dates, adjClose: repairPrints(adjClose) };
+  return withDollarVol ? { ...prices, dollarVol } : prices;
 }
 
 // ── Transient-failure retry ───────────────────────────────────────────────────

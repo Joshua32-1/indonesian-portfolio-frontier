@@ -1,0 +1,123 @@
+{
+  "_comment": "Written by scripts/survivorship.mjs. Quarterly, after costs, market-cap prior, tau 0.03. Averages over four rebalance calendars.",
+  "index": "LQ45",
+  "membersOn": "2026-09-01",
+  "shifts": [
+    0,
+    3,
+    7,
+    10
+  ],
+  "window": {
+    "start": "2016-09-09",
+    "end": "2026-12-18"
+  },
+  "universes": {
+    "today": {
+      "maxSharpe": {
+        "off": {
+          "annReturn": 0.0403,
+          "low": 0.0325,
+          "high": 0.051,
+          "sharpe": 0.05,
+          "maxDrawdown": 0.3718
+        },
+        "analyst": {
+          "annReturn": 0.1329,
+          "low": 0.0947,
+          "high": 0.1803,
+          "sharpe": 0.421,
+          "maxDrawdown": 0.5077
+        },
+        "sample": {
+          "annReturn": 0.2647,
+          "low": 0.2352,
+          "high": 0.3083,
+          "sharpe": 0.669,
+          "maxDrawdown": 0.5139
+        },
+        "both": {
+          "annReturn": 0.2718,
+          "low": 0.2335,
+          "high": 0.3361,
+          "sharpe": 0.715,
+          "maxDrawdown": 0.5101
+        },
+        "hybrid": {
+          "annReturn": 0.3196,
+          "low": 0.2609,
+          "high": 0.4378,
+          "sharpe": 0.81,
+          "maxDrawdown": 0.4764
+        }
+      },
+      "EqualWeight": {
+        "annReturn": 0.1562,
+        "low": 0.1416,
+        "high": 0.188,
+        "sharpe": 0.528,
+        "maxDrawdown": 0.4355
+      },
+      "IHSG": {
+        "annReturn": 0.0019,
+        "low": -0.0059,
+        "high": 0.0144,
+        "sharpe": -0.179,
+        "maxDrawdown": 0.4283
+      }
+    },
+    "dated": {
+      "maxSharpe": {
+        "off": {
+          "annReturn": -0.0157,
+          "low": -0.0229,
+          "high": -0.0109,
+          "sharpe": -0.253,
+          "maxDrawdown": 0.4512
+        },
+        "analyst": {
+          "annReturn": -0.0073,
+          "low": -0.0166,
+          "high": 0.0062,
+          "sharpe": -0.126,
+          "maxDrawdown": 0.5406
+        },
+        "sample": {
+          "annReturn": -0.1052,
+          "low": -0.1141,
+          "high": -0.1003,
+          "sharpe": -0.521,
+          "maxDrawdown": 0.704
+        },
+        "both": {
+          "annReturn": -0.0899,
+          "low": -0.1001,
+          "high": -0.0793,
+          "sharpe": -0.474,
+          "maxDrawdown": 0.6635
+        },
+        "hybrid": {
+          "annReturn": -0.0709,
+          "low": -0.0898,
+          "high": -0.0609,
+          "sharpe": -0.38,
+          "maxDrawdown": 0.6053
+        }
+      },
+      "EqualWeight": {
+        "annReturn": -0.0165,
+        "low": -0.0214,
+        "high": -0.0039,
+        "sharpe": -0.188,
+        "maxDrawdown": 0.5214
+      },
+      "IHSG": {
+        "annReturn": 0.0019,
+        "low": -0.0059,
+        "high": 0.0144,
+        "sharpe": -0.179,
+        "maxDrawdown": 0.4283
+      }
+    }
+  }
+}

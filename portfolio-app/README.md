@@ -2,7 +2,7 @@
 
 A Monte Carlo portfolio optimizer for Indonesian large-cap equities. It pulls live market data from Yahoo Finance, samples analyst price-target distributions to build return scenarios, optionally blends them with Black-Litterman equilibrium views, and finds the allocation that maximizes a tail-aware Sharpe ratio under your sector and position constraints.
 
-> **IDX context.** The default universe is ~25 `.JK` tickers covering the most liquid names on Bursa Efek Indonesia. Analyst 12-month price targets on IDX stocks average roughly 50 percentage points above the cap-weight equilibrium implied return — structural sell-side optimism that the Black-Litterman prior is specifically designed to counteract. The risk-free rate is live-fetched from the Bank Indonesia BI-Rate (5.75% as of mid-2026), with a hardcoded fallback in [`data/fetch-snapshot.js`](data/fetch-snapshot.js) if the fetch fails. The fallback rate is editable there; the universe lives in [`data/universe.js`](data/universe.js).
+> **IDX context.** The default universe is 36 `.JK` tickers; the live forward test runs on its own pinned list of 25 large names. Analyst 12-month price targets on IDX stocks average roughly 50 percentage points above the cap-weight equilibrium implied return — structural sell-side optimism that the Black-Litterman prior is specifically designed to counteract. The risk-free rate is the Bank Indonesia BI-Rate, read from the dated archive [`data/bi-rate.json`](data/bi-rate.json), with a hardcoded fallback in [`data/bi-rate.js`](data/bi-rate.js). The universe lives in [`data/universe.js`](data/universe.js).
 
 For recommended slider settings by universe type and risk posture, see [CALIBRATION.md](CALIBRATION.md). This document covers how each layer works; CALIBRATION.md covers what to set.
 
@@ -127,9 +127,9 @@ The snapshot is a single JSON file that captures everything the optimizer needs:
 
 ### What gets fetched
 
-For each ticker in the universe ([`data/universe.js`](data/universe.js), 25 IDX symbols by default, queried with the `.JK` suffix):
+For each ticker in the universe ([`data/universe.js`](data/universe.js), 36 IDX symbols by default, queried with the `.JK` suffix):
 
-- **Weekly adjusted-close prices** via `chart({ period1: '2011-01-01', interval: '1wk' })` — `chart()` is used deliberately because `historical()` throws on partial-null rows. The result is then post-filtered (`throughDate`) to the last completed Friday to exclude Yahoo's in-progress weekly bar, which carries unstable adjusted-close values.
+- **Weekly adjusted-close prices** via `chart({ period1: '2011-01-03', interval: '1wk' })`. The start is a Monday so that every bar covers the same days (Yahoo starts weekly bars on the start date's weekday). The first live test still fetches from Saturday 2011-01-01; see [FORWARD-TEST.md](../FORWARD-TEST.md#known-fault-mismatched-weeks). `chart()` is used deliberately because `historical()` throws on partial-null rows. The result is then post-filtered (`throughDate`) to the last completed Friday to exclude Yahoo's in-progress weekly bar, which carries unstable adjusted-close values.
 - **Daily close prices** covering ~400 calendar days (≥252 trading days), used for volatility computation.
 - **`quoteSummary`** modules: `financialData` (analyst targets, dividend yield), `summaryDetail` (market cap), `defaultKeyStatistics` (float shares), `assetProfile` + `summaryProfile` (industry label, ADT proxies).
 
@@ -142,7 +142,7 @@ The IHSG benchmark (`^JKSE`) weekly history is also fetched and stored separatel
 | Field | Description |
 |-------|-------------|
 | `generated` | ISO timestamp of when the snapshot was written |
-| `riskFreeRate` | Bank Indonesia BI-Rate (decimal, e.g. `0.0575`), live-fetched at snapshot time |
+| `riskFreeRate` | Bank Indonesia BI-Rate (decimal, e.g. `0.0575`), read from the BI-Rate archive when the snapshot is written |
 | `historyRange` | `{ start, end }` of the full weekly history window |
 | `benchmark` | `{ ticker, priceHistory }` for IHSG |
 | `assets[]` | Array of per-asset objects (see below) |
@@ -595,7 +595,7 @@ The WORKSPACE tab is where you configure everything before running the simulatio
 | Vol lookback | 252 days | `VOL_LOOKBACK_DAYS` | Fixed |
 | Fallback σ_daily | 0.015 | `FALLBACK_DAILY_VOL` | Applied when fewer than 2 daily return observations are available |
 | Min corr observations | 20 | `MIN_CORR_OBS` | Auto-expands window if below |
-| Risk-free rate | 0.0575 | `DEFAULT_RF` | BI-Rate; live-fetched, this is the fallback |
+| Risk-free rate | 0.0575 | `DEFAULT_RF` | BI-Rate; read from the snapshot, this is the fallback |
 | MC iterations | 100,000 | `DEFAULT_MC_ITERATIONS` | Slider range 1k–100k |
 | Optimizer subsample | 1,000 | `ROBUST_SUBSAMPLE_SIZE` | Default; UI control 1k/5k/10k/20k |
 | Chart subsample | 2,500 | `CHART_MAX_POINTS` | Fixed; max Recharts points |
@@ -623,6 +623,7 @@ portfolio-app/
 │   ├── fetch-snapshot.js        Yahoo Finance fetch; writes live-market-snapshot.json
 │   ├── refresh-sectors.js       Lightweight sector/label refresh (no price re-fetch)
 │   ├── view-history/            Weekly point-in-time analyst-view captures (for κ-replay)
+│   ├── target-history/          Weekly Yahoo targets for every name the backtest can use
 │   └── live-market-snapshot.json  Runtime data (git-ignored or rebuilt on dev/build)
 │
 ├── scripts/
