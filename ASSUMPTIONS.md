@@ -119,8 +119,8 @@ The factor model (`useFactorModel`) is **off by default** (the optimizer-config 
   | *IHSG* | +0.2% | +0.2% |
 
   The signals that look best on today's stocks are the worst on the real ones.
-- **The analyst targets run out.** They are exported from Bloomberg by hand, and the last export ends on 26 August 2026 for the 25 live-test stocks (2 September at the latest for others). A target counts for 120 days, so rebalances from 25 December 2026 have none and fall back on the prior, or on the past-year return. The page says when that happens. To extend them, save the same exports again under `portfolio-app/data/analyst-views-raw/` and run `npm run import-analyst-views`.
-- **The start week matters.** A quarterly walk can start in any of 13 weeks. On the page's default setup the other starts it shows run from +8.1% to +11.8% a year.
+- **The analyst targets change source.** They come from Bloomberg up to late August 2026 and from Yahoo Finance since, saved every Sunday. In the 11 weeks both cover, for the 25 live-test stocks, Yahoo's were 1.9% higher on average; the median gap was 2.1% and the largest 27%. Yahoo's targets need at least three analysts, because otherwise one opinion decides them: CUAN's only analyst implied a gain of 690%. A target counts for 120 days. A stock without one falls back on the prior, or on its past-year return, and the page says how often that happened.
+- **The start week matters.** A quarterly walk can start in any of 13 weeks. On the page's default setup the other starts it shows run from +8.1% to +11.9% a year.
 - **The walk starts once two stocks have traded for a year**, and later listings join a year after they list.
 - **The worst fall is measured on weekly closes**, so anything that recovered within a week is missed. The live page uses daily closes.
 - **Tail-aware weights are approximate.** The page searches over 60 simulated paths per rebalance so that a run takes seconds; a longer search can move the result by a point or so a year.

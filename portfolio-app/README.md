@@ -623,6 +623,7 @@ portfolio-app/
 │   ├── fetch-snapshot.js        Yahoo Finance fetch; writes live-market-snapshot.json
 │   ├── refresh-sectors.js       Lightweight sector/label refresh (no price re-fetch)
 │   ├── view-history/            Weekly point-in-time analyst-view captures (for κ-replay)
+│   ├── target-history/          Weekly Yahoo targets for every name the backtest can use
 │   └── live-market-snapshot.json  Runtime data (git-ignored or rebuilt on dev/build)
 │
 ├── scripts/

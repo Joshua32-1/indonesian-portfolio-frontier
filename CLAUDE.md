@@ -26,13 +26,18 @@ npm run fetch-snapshot:forward   # same, but the PINNED forward-test universe (r
 npm run refresh-sectors  # node data/refresh-sectors.js — update sector labels only (fast, no price refetch)
 npm run refresh-bi-rate  # node data/refresh-bi-rate.js — update the BI-Rate ARCHIVE (data/bi-rate.json)
                          #   …--import f.{json,csv}  fold in an operator-supplied history file
+npm run capture-targets  # node scripts/capture-targets.mjs — save today's Yahoo targets for every name in
+                         #   TARGET_CAPTURE_JK → data/target-history/. Yahoo only shows today's, so a week
+                         #   not saved is lost; refresh-views.yml does it every Sunday.
+npm run refresh-analyst-views  # new dividends → import → validate: what refresh-views.yml runs after a capture
 npm run import-analyst-views  # node scripts/import-analyst-views.mjs — rebuild data/analyst-views.json
-                         #   (point-in-time 12-month price targets) from the committed Bloomberg CSVs
-                         #   ∪ the weekly view-history captures. Feeds the backtester's VIEWS= axis.
-                         #   Reads EVERY analyst-views-raw/bloomberg-12m-targets*.csv, narrowest tier
-                         #   first (core 25 → lq45 → broad → former LQ45 members); 126 names, each
-                         #   tagged with its tier. Targets count for 120 days and the last export ends
-                         #   2026-08-26 for the core 25: import a newer one or the signal falls away.
+                         #   (point-in-time 12-month price targets; feeds the backtester's VIEWS= axis).
+                         #   Bloomberg first: EVERY analyst-views-raw/bloomberg-12m-targets*.csv, narrowest
+                         #   tier first (core 25 → lq45 → broad → former LQ45 members). After a name's last
+                         #   Bloomberg row (late August 2026), Yahoo's weekly captures (view-history/ ∪
+                         #   target-history/), where at least 3 analysts stand behind the target. 128 names,
+                         #   each tagged with its tier. Targets count for 120 days: if the weekly job
+                         #   stops, the signal falls away.
 npm run verify-bi-rate   # node scripts/verify-bi-rate-seed.mjs — reconcile the compiled seed vs BI (needs network)
 node scripts/validate-factors.mjs   # math regression suite — RUN AFTER ANY src/math/ CHANGE
 node scripts/validate-bi-rate.mjs   # BI-Rate parser, archive merge/precedence, seed integrity, rateAsOf look-ahead guard (no network)
@@ -86,7 +91,7 @@ node scripts/validate-tracker.mjs         # scoring, attribution, statistics, an
                                           #   src/math/ or merge-step change (no network)
 ```
 
-**Forward-test matrix (optimizer side):** `portfolio-app/scripts/optimize.mjs` is BL-capable per run via flags — `--methodology pert|bl`, `--prior-mode cap|shrunk|equal`, `--tau <n>`, `--emit <file>` — and tags emitted (κ=0) stream ids `<base>@<configTag>`. The config **default is still legacy PERT** (`optimizer-config.json → factorConfig.useFactorModel:false`). Two more flags, `--signal analyst|trailing1y|both` and `--max-weight <f>`, belong to the **second test** (54 streams, 9 configs, its own CI job, not started; [FORWARD-TEST.md](FORWARD-TEST.md#second-test-where-should-expected-returns-come-from)) and need a snapshot from `npm run fetch-snapshot:forward -- --monday-weeks`. Seed the full 10-config matrix locally with `portfolio-app/scripts/seed-forward-matrix.mjs` (sequential, resumable). The **κ axis** {0,0.1,0.25,0.5,0.75} is NOT an optimize.mjs flag — κ>0 streams (`-k<KK>`) are derived downstream by `merge-rebalances.mjs` as a post-hoc blend toward drift (mirrors the backtester's `blendTowardDrift`). See [FORWARD-TEST.md](FORWARD-TEST.md).
+**Forward-test matrix (optimizer side):** `portfolio-app/scripts/optimize.mjs` is BL-capable per run via flags — `--methodology pert|bl`, `--prior-mode cap|shrunk|equal`, `--tau <n>`, `--emit <file>` — and tags emitted (κ=0) stream ids `<base>@<configTag>`. The config **default is still legacy PERT** (`optimizer-config.json → factorConfig.useFactorModel:false`). Two more flags, `--signal analyst|trailing1y|both` and `--max-weight <f>`, belong to the **second test** (54 streams, 9 configs, its own CI job, due to start 2026-12-27; [FORWARD-TEST.md](FORWARD-TEST.md#second-test-where-should-expected-returns-come-from)) and need a snapshot from `npm run fetch-snapshot:forward -- --monday-weeks`. Seed the full 10-config matrix locally with `portfolio-app/scripts/seed-forward-matrix.mjs` (sequential, resumable). The **κ axis** {0,0.1,0.25,0.5,0.75} is NOT an optimize.mjs flag — κ>0 streams (`-k<KK>`) are derived downstream by `merge-rebalances.mjs` as a post-hoc blend toward drift (mirrors the backtester's `blendTowardDrift`). See [FORWARD-TEST.md](FORWARD-TEST.md).
 
 **`workbench/`** (the public site — needs no snapshot; prices come from `/api`, the live record from `/live-record.json`):
 ```bash
@@ -97,7 +102,7 @@ npm run share-image --prefix workbench          # redraw public/og.png, the pict
                                                 #   are frozen when drawn: rerun before sharing (needs Chrome)
 ```
 
-**Automated (root `.github/workflows/`):** `refresh-dashboard.yml` (daily lean snapshot), `refresh-bi-rate.yml` (**weekday BI-Rate archive update** → `bi-rate.json` + `portfolios.json` — exists **for the live forward test only**; the optimizer and backtest read the archive at `npm run dev` and need no cron), `refresh-views.yml` (weekly analyst-view capture), `weekly-rebalance.yml` (weekly rebalance as a **parallel config matrix** over all 10 configs — `optimize.mjs --emit` per config → `merge-rebalances.mjs` appends κ=0 rows and κ-expands to 300 streams → **auto-commits to `main`**, no PR; a separate `second-test` job feeds the same merge and cannot block it). **The backtest has no workflow** — it is a local research tool: `npm run dev` refetches prices and the Regenerate button rebuilds the precompute, so nothing about it is committed or CI-built.
+**Automated (root `.github/workflows/`):** `refresh-dashboard.yml` (daily lean snapshot), `refresh-bi-rate.yml` (**weekday BI-Rate archive update** → `bi-rate.json` + `portfolios.json` — exists **for the live forward test only**; the optimizer and backtest read the archive at `npm run dev` and need no cron), `refresh-views.yml` (Sundays: the live test's analyst-view capture → `view-history/`, then Yahoo's targets for every backtest name → `target-history/`, `dividends.json`, `analyst-views.json`), `weekly-rebalance.yml` (weekly rebalance as a **parallel config matrix** over all 10 configs — `optimize.mjs --emit` per config → `merge-rebalances.mjs` appends κ=0 rows and κ-expands to 300 streams → **auto-commits to `main`**, no PR; a separate `second-test` job feeds the same merge and cannot block it). **The backtest has no workflow of its own** — it is a local research tool: `npm run dev` refetches prices and the Regenerate button rebuilds the precompute, so apart from the targets above nothing about it is committed or CI-built.
 
 **Ticker universe — two lists, one file** ([`portfolio-app/data/universe.js`](portfolio-app/data/universe.js), `.JK` suffix):
 
@@ -106,7 +111,7 @@ npm run share-image --prefix workbench          # redraw public/og.png, the pict
 | `UNIVERSE_JK` | **Research** universe — edit freely | optimizer app, backtester | Next `npm run dev` in either app — `portfolio-app`'s predev always refetches; `backtest-portfolio`'s `fetch-if-stale` refetches because the ticker set changed |
 | `FORWARD_TEST_UNIVERSE_JK` | **Pinned production** universe (25 names, frozen) | `optimize.mjs`, dashboard fetch, `fetch-snapshot.js --forward-test` | Only by deliberately editing the frozen list |
 
-The same file also carries the **universe tiers** the analyst-view archive spans — `CORE_TIER_JK` (25, frozen; *not* `UNIVERSE_JK`, which is now the 36-name holdings book), `LQ45_ADDITIONS_JK` (25), `BROAD_ADDITIONS_JK` (36), their union `EXTENDED_UNIVERSE_JK` (86), `HISTORICAL_MEMBERS_JK` (40 former LQ45 members, for point-in-time backtests only), plus `tierOf()` / `tierAtMost()`. These are **labels, not fetch lists**: nothing prices them automatically. They exist so a backtest, a sweep, or the workbench can opt into a wider opportunity set (`UNIVERSE=… npm run backtest`) and so every archived name says where it came from. See [API.md](API.md#3b-analyst-viewsjson--the-point-in-time-target-archive-backtest-μ-signal).
+The same file also carries the **universe tiers** the analyst-view archive spans — `CORE_TIER_JK` (25, frozen; *not* `UNIVERSE_JK`, which is now the 36-name holdings book), `LQ45_ADDITIONS_JK` (25), `BROAD_ADDITIONS_JK` (36), their union `EXTENDED_UNIVERSE_JK` (86), `HISTORICAL_MEMBERS_JK` (40 former LQ45 members, for point-in-time backtests only), plus `tierOf()` / `tierAtMost()`. These are **labels, not fetch lists**: nothing prices them automatically. They exist so a backtest, a sweep, or the workbench can opt into a wider opportunity set (`UNIVERSE=… npm run backtest`) and so every archived name says where it came from. The exception is `TARGET_CAPTURE_JK` (130: all of the above plus `UNIVERSE_JK`), which *is* fetched: it is what the weekly Yahoo targets and the dividend record cover. See [API.md](API.md#3b-analyst-viewsjson--the-point-in-time-target-archive-backtest-μ-signal).
 
 **Editing `UNIVERSE_JK` never moves the live forward test.** `optimize.mjs` drops snapshot names outside the pinned list and *aborts* if a pinned name is missing; the dashboard fetch prices the pinned list ∪ any ticker still held in `portfolios.json`. Changing the pinned list starts a new experiment — see [FORWARD-TEST.md](FORWARD-TEST.md#changing-the-pinned-universe). Use `npm run fetch-snapshot:forward` for any snapshot feeding the forward test (both CI workflows do). See the [`add-ticker`](.claude/skills/add-ticker/SKILL.md) skill.
 

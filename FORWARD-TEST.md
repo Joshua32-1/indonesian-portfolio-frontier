@@ -192,11 +192,11 @@ These rules protect the integrity of the out-of-sample test:
 
 ## Second test: where should expected returns come from?
 
-**Status: ready, not started.** All 300 streams above take their expected returns from analyst price targets. The second test asks whether that was the right choice. It runs next to the first test and changes nothing in it.
+**Status: due to start with the weekly run of 27 December 2026.** All 300 streams above take their expected returns from analyst price targets. The second test asks whether that was the right choice. It runs next to the first test and changes nothing in it.
 
 | Signal | Expected return comes from |
 |---|---|
-| `analyst` | 12-month analyst price targets. This is the control: the first test's inputs, on aligned weeks |
+| `analyst` | 12-month analyst price targets from Yahoo Finance, as in the first test. This is the control: the same inputs, on aligned weeks |
 | `trailing1y` | Each stock's average return over the past year |
 | `both` | The two as separate views with equal say |
 
@@ -207,12 +207,12 @@ There are 54 streams: 3 signals × 3 priors (cap, shrunk, equal) × the 6 varian
 
 **Start.** The first weekly run on `main` in which all nine configurations arrive with valid weights creates the streams, and its date is their inception. Nothing is backfilled. Merging the `second-test` job into `main` therefore starts the test at the next weekly run. After that, a configuration that does not arrive keeps its weights until the next run.
 
-**Predictions** (draft, to be confirmed before the start). For Max Sharpe with the market-cap prior, judged on the Sharpe ratio 12 months after inception, after costs, with fills at the next close:
+**Predictions**, fixed on 24 December 2026, before the start. For Max Sharpe with the market-cap prior, judged on the Sharpe ratio 12 months after inception, after costs, with fills at the next close:
 
 - **S1:** analyst targets beat the 1-year return.
 - **S2:** analyst targets on their own beat the two together.
 
-Both come from the quarterly backtest that uses the LQ45 members as they were at the time (September 2016 to December 2026, after costs). There, Max Sharpe returned −0.7% a year on analyst targets, −9.0% on both and −10.5% on the 1-year return.
+Both come from the quarterly backtest that uses the LQ45 members as they were at the time (September 2016 to December 2026, after costs, on Bloomberg's targets until August 2026 and Yahoo's since). There, Max Sharpe returned −0.7% a year on analyst targets, −9.0% on both and −10.5% on the 1-year return.
 
 ## Known fault: mismatched weeks
 
@@ -256,7 +256,7 @@ A whole-repo quant audit found two return-biasing bugs (fixed in commit `ae42d0b
 ```
 Inception:      2026-06-30
 Matrix:         300 streams = 10 configs × 6 variants × 5 κ  (id = <base>@<configTag>[-k<KK>])
-Second test:    54 streams = 3 signals × 3 priors × 6 variants  (id = <base>@<signal>-<prior>-t03), not started
+Second test:    54 streams = 3 signals × 3 priors × 6 variants  (id = <base>@<signal>-<prior>-t03), due to start 2026-12-27
 Variants:       max-sharpe, min-var, tail-10, tail-20, tail-35, tail-50
 Configs:        pert + BL × prior{cap,shrunk,equal} × τ{0.01,0.03,0.10}
 Kappa:          {0, 0.1, 0.25, 0.5, 0.75} — post-hoc turnover blend (κ=0 = full rebalance)

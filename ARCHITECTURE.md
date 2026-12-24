@@ -9,7 +9,7 @@ my-portfolio-app/
 ├── .claude/                       # agents + skills (see CLAUDE.md)
 ├── .github/workflows/
 │   ├── refresh-dashboard.yml       # CI cron: daily lean dashboard snapshot
-│   ├── refresh-views.yml           # CI cron: weekly analyst-view capture (→ view-history/)
+│   ├── refresh-views.yml           # CI cron: weekly analyst targets (→ view-history/, target-history/, analyst-views.json)
 │   ├── weekly-rebalance.yml        # CI cron: automated weekly rebalance (runs optimize.mjs), both live tests
 │   └── refresh-bi-rate.yml         # CI cron: weekday BI-Rate archive update (→ bi-rate.json, portfolios.json)
 │
@@ -22,7 +22,8 @@ my-portfolio-app/
 │   │   ├── live-market-snapshot.json (generated)
 │   │   ├── bi-rate.json, analyst-views.json, dividends.json, index-members.json   # dated archives,
 │   │   │                            #   each read through the .js file of the same name
-│   │   └── view-history/            # weekly trimmed analyst-view captures (~5KB each, for κ-replay)
+│   │   ├── view-history/            # weekly trimmed analyst-view captures (~5KB each, for κ-replay)
+│   │   └── target-history/          # weekly Yahoo targets for every name the backtest can use
 │   ├── optimizer-config.json        # methodology config for the headless optimizer
 │   ├── scripts/
 │   │   ├── validate-factors.mjs     # math regression suite (also validate-bi-rate, validate-analyst-views)

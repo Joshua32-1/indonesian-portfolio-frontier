@@ -165,31 +165,34 @@ Capturing **weekly** (not just at each rebalance) keeps the *finest* replay grid
 
 Path: `portfolio-app/data/analyst-views.json`. **Generated — never hand-edit.** Rebuild with `npm run import-analyst-views` (`portfolio-app/scripts/import-analyst-views.mjs`).
 
-Where `view-history/` is a *forward* record that accumulates one week at a time, this archive is the *backward* one: a 15-year weekly history of analyst 12-month consensus targets across **126 IDX names** (86 in today's tiers and 40 former LQ45 members), which is what makes a **view-driven backtest** possible at all. Same shape of contract as `bi-rate.json`: a committed raw source, a generated archive, and a pure lookup module ([`analyst-views.js`](portfolio-app/data/analyst-views.js)).
+Where `view-history/` is a *forward* record that accumulates one week at a time, this archive also reaches *back*: a 15-year weekly history of analyst 12-month consensus targets across **128 IDX names** (86 in today's tiers, 40 former LQ45 members and 2 that only Yahoo covers), which is what makes a **view-driven backtest** possible at all. Bloomberg supplies it up to late August 2026, Yahoo Finance since. `refresh-views.yml` extends it every Sunday. Same shape of contract as `bi-rate.json`: a committed raw source, a generated archive, and a pure lookup module ([`analyst-views.js`](portfolio-app/data/analyst-views.js)).
 
 | Input | Role |
 |-------|------|
 | `data/analyst-views-raw/bloomberg-12m-targets*.csv` | **Target spines.** Bloomberg exports in block layout (one `Date / 12M Tgt Px / Price / Spread` block per ticker). Committed for provenance and re-runnability. Every matching file is read, **narrowest tier first** — `…-targets.csv` (core 25) → `…-targets-lq45.csv` → `…-targets-broad.csv` → `…-targets-historical.csv` (former LQ45 members). A ticker belongs to the **first** file that carries it; a later file's block for the same name is *skipped, not merged* (the exports sit on different weekdays, and merging would interleave two cadences). |
 | `data/analyst-views-raw/per-ticker/<TICKER>.csv` | **Per-ticker corrections.** Same column names as a block (`Date`, `12M Tgt Px`, `Price`), one ticker per file, named by the file. Supplements **win on a shared date**. A new file needs no code change — just re-run the importer. |
-| `data/view-history/views-*.json` | **Ω enrichment only** — dated target dispersion + analyst coverage. Contributes *no* targets, so there is no mid-series source seam (captures land Fridays, Bloomberg Wednesdays). |
+| `data/target-history/targets-*.json` | **Yahoo's targets**, saved every Sunday by `npm run capture-targets` for the 130 names in `TARGET_CAPTURE_JK`: `{ generated, targets: { BBCA: { mean, low, high, analysts, price } } }`. One file per Jakarta day; a saved row never changes. |
+| `data/view-history/views-*.json` | **Yahoo's targets** for the 25 live-test names, plus **Ω enrichment** — dated target dispersion + analyst coverage. |
+| `data/dividends.json` | **Dated dividends** (`npm run fetch-dividends`; only adds new ones), for the trailing-year yield in Q. |
 | `data/live-market-snapshot.json` | **Static fallback** — dividend yield, analyst count, dispersion for names/dates no capture covers. |
 
 ```jsonc
 {
   "generated": "2026-08-26T…Z",
   "horizonMonths": 12,
-  "coverage": { "start": "2011-08-31", "end": "2026-09-02", "tickers": 126, "rows": 66582,
-                "byTier": { "core": { "tickers": 25, "rows": 16796, "names": [ … ] }, "lq45": …, "broad": … },
-                "perTicker": { "BBCA": { "tier": "core", "start": …, "end": …, "rows": 783, "maxGapDays": 7 } } },
+  "coverage": { "start": "2011-08-31", "end": "2026-12-24", "tickers": 128, "rows": 67093,
+                "byTier": { "core": { "tickers": 25, "rows": 17246, "names": [ … ] }, "lq45": …, "broad": …, "historical": …, "yahoo": … },
+                "perTicker": { "BBCA": { "tier": "core", "yahooFrom": "2026-08-30", "start": …, "end": …, "rows": 801, "maxGapDays": 8 } } },
   "sources": { … }, "notes": [ … ],       // documented approximations live here
   "tickers": {
     "BBCA": {
-      "tier":    "core",                       // 'core' | 'lq45' | 'broad' | 'historical' — see universe.js
-      "source":  "bloomberg-12m-targets.csv",  // the spine file that owns this series
+      "tier":    "core",                       // 'core' | 'lq45' | 'broad' | 'historical' — see universe.js — or 'yahoo'
+      "source":  "bloomberg-12m-targets.csv",  // the spine file that owns this series; null if only Yahoo covers it
+      "yahooFrom": "2026-08-30",             // rows from this day on are Yahoo's; absent if it has none
       "static":  { "dividendYield": 0.0577, "totalAnalysts": 25, "dispersion": 0.5003 },
       "targets": { "dates": ["2011-08-31", …],   // ASCENDING — lookups binary-search
-                   "target": [8142.84, …],       // Bloomberg 12M consensus mean
-                   "price":  [6425, …] },        // Bloomberg's CONTEMPORANEOUS price
+                   "target": [8142.84, …],       // 12-month consensus mean
+                   "price":  [6425, …] },        // the CONTEMPORANEOUS price from the same source
       "enrich":  [ { "d": "2026-06-19", "analysts": 24, "dispersion": 0.624 } ]
     }
   }
@@ -198,11 +201,12 @@ Where `view-history/` is a *forward* record that accumulates one week at a time,
 
 **Contract rules:**
 - **As-of only.** A lookup at time *t* returns the newest row with `date <= t`, never after. This is what keeps a view-driven walk-forward look-ahead-free.
-- **Upside uses Bloomberg's own paired price**, not the Yahoo series the backtest trades on. The two differ (adjusted vs raw close, plus a Wed-vs-Fri offset) and it is the *ratio* that carries the view; mixing sources would inject a spurious few percent into every step.
+- **Bloomberg first, then Yahoo.** Yahoo's rows start after a name's last Bloomberg row (`yahooFrom`), are dated by the Jakarta day they were taken, sit at least 3 days apart, and need at least 3 analysts. In the 11 weeks both sources cover, their targets differ by a median 2.1%, 95% of them by less than 10%. Because that step is a change of source and not of opinion, the quality check doesn't count it as a jump. In December 2026, seven of the 86 current names have no such Yahoo target (BELI, BRPT, BUMI, CUAN, EMTK, ESSA, LPKR), and neither do CSIS and RAJA from the research list, so they run on the prior, or on their past-year return.
+- **Upside uses the price that came with the target**, not the price series the backtest trades on. The two differ (adjusted vs raw close, plus a Wed-vs-Fri offset) and it is the *ratio* that carries the view; mixing sources would inject a spurious few percent into every step.
 - **Q is a TOTAL return** — `(target − price)/price + dividendYield` — the same space as the equilibrium prior π.
 - **The archive is WIDER than the traded universe.** Every ticker carries a `tier`: `core` (the 25 in `CORE_TIER_JK`, the same 25 the forward test trades), `lq45` (LQ45 constituents the archive was missing), `broad` (wider IHSG names), `historical` (40 names that have left LQ45, for point-in-time backtests only). The tiers are **disjoint** — a name is listed once, under the narrowest tier it belongs to — and the first three **nest** in meaning, which is what `tierAtMost('lq45')` in [`universe.js`](portfolio-app/data/universe.js) returns (25 / 50 / 86). Landing a name here does **not** add it to any fetch script or to the forward test; it makes the name available to `UNIVERSE=… npm run backtest`, a sweep, or the workbench.
-- **Staleness cutoff** (`DEFAULT_MAX_STALENESS_DAYS = 120`): the series has genuine holes (BNGA ~448 days, MDKA ~763) where no consensus was published. A lookup older than the cutoff resolves to `null` and the caller falls back to its own estimator. Normal weekly gaps are ≤ 7 days; the largest legitimate publication gap is ~49 days. The cutoff also ends the archive: the core 25 stop at 2026-08-26, so from 2026-12-25 a rebalance finds no target for them until a newer export is imported. `params.viewCoverage.unservedTail` counts the final rebalances that no target reached, and the backtest page says so.
-- **Coverage is not uniform** — on the default weekly grid (from the 2016-08-19 window start) it runs **91.1% of ticker-steps over the 25 core names** (99.0% over the 22-name listing-cutoff backtest universe), **79.6%** over core ∪ LQ45 and **80.0%** over the 86 names of the three current tiers. 20 of the 25 core names are complete, the rest being late listings (AADI, NCKL, CMRY) or genuine publication holes; the wider tiers carry many more late listings (EMAS 2025, MDIY 2024, CUAN 2025) and long vendor holes (INKP ~2282 days, EMTK ends 2026-02). `runStrategyBacktest` reports the realized coverage in `params.viewCoverage`, so a run can never silently read as "analyst-driven" when the archive only reached part of it.
+- **Staleness cutoff** (`DEFAULT_MAX_STALENESS_DAYS = 120`): the series has genuine holes (BNGA ~448 days, MDKA ~763) where no consensus was published. A lookup older than the cutoff resolves to `null` and the caller falls back to its own estimator. Normal weekly gaps are ≤ 7 days; the largest legitimate publication gap is ~49 days. If the weekly job ever stops, the cutoff ends the signal 120 days later. `params.viewCoverage.unservedTail` counts the final rebalances that no target reached, and the backtest page says so.
+- **Coverage is not uniform** — on the default weekly grid (from the 2016-08-19 window start) it runs **91.1% of ticker-steps over the 25 core names** (99.0% over the 22-name listing-cutoff backtest universe), **79.6%** over core ∪ LQ45 and **80.0%** over the 86 names of the three current tiers. The quality check, which drops targets that are frozen or jump, brings those to 88.1%, 71.6% and 71.4%. 20 of the 25 core names are complete, the rest being late listings (AADI, NCKL, CMRY) or genuine publication holes; the wider tiers carry many more late listings (EMAS 2025, MDIY 2024, CUAN 2025) and long vendor holes (INKP ~2282 days, EMTK ends 2026-02). `runStrategyBacktest` reports the realized coverage in `params.viewCoverage`, so a run can never silently read as "analyst-driven" when the archive only reached part of it.
 - **Vendor exports can be silently truncated.** The original Bloomberg block for BBNI returned 105 weeks against 783 for its peers — enough to leave a major bank on the sample-mean fallback for 80% of the walk while every number still rendered perfectly. That is what `per-ticker/` exists for; after supplementing, BBNI went 19.9% → 100%. The broad export also arrived with **one block whose ticker label was lost** (its header row had slipped up a row); it was identified as BUKA by matching its price series against Yahoo (965/895/870 on 2021-08-12/19/26) and re-labelled when the CSV was written. **Check `coverage.perTicker` after every import**, not just the totals.
 
 **Lookup API** (`portfolio-app/data/analyst-views.js`, pure):
