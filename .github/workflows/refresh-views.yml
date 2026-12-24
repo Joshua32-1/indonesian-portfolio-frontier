@@ -1,9 +1,17 @@
 name: Capture Analyst Views
 
-# Weekly point-in-time capture of analyst price targets (forwardEstimates) + caps + rf
-# into portfolio-app/data/view-history/. Prices are reconstructible from price history,
-# so these views are the only non-reconstructible input a future full-strategy
-# (analyst-view) κ-replay needs. Capturing weekly keeps the finest replay grid open.
+# Two weekly saves of Yahoo's analyst targets. Yahoo only shows today's, so a week that is
+# not saved is lost.
+#
+# 1. The live test's own record: the 25 pinned stocks, with caps and rf, into
+#    portfolio-app/data/view-history/. Prices are reconstructible from price history, so these
+#    views are the only non-reconstructible input a future full-strategy (analyst-view)
+#    κ-replay needs. Capturing weekly keeps the finest replay grid open.
+# 2. The backtest's: every stock it can use, into portfolio-app/data/target-history/. Then
+#    analyst-views.json is rebuilt with them, so the site's backtest keeps getting targets
+#    after the last Bloomberg export. The push redeploys the site.
+#
+# The first is on main before the second starts, so nothing in the second can cost it a week.
 
 on:
   # Sundays at 11:00 UTC = 18:00 WIB; one capture per week, aligned with the
@@ -43,8 +51,11 @@ jobs:
         env:
           NODE_OPTIONS: '--max-old-space-size=512'
 
-      - name: Commit & push if changed
+      # The fetch also rewrote the optimizer's snapshot. Put the committed one back: the archive
+      # below reads its fallbacks from it, and past backtests shouldn't move from week to week.
+      - name: Commit & push the live test's capture
         run: |
+          git checkout -- portfolio-app/data/live-market-snapshot.json
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add portfolio-app/data/view-history/
@@ -52,5 +63,30 @@ jobs:
             echo "No new analyst views — skipping commit"
           else
             git commit -m "chore: capture analyst views $(date -u +%Y-%m-%d)"
-            git push
+            # The weekly rebalance can push at the same time.
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+          fi
+
+      - name: Save Yahoo's targets for every stock the backtest can use
+        working-directory: portfolio-app
+        run: npm run capture-targets
+
+      # Runs even if the save above failed: the 25 pinned stocks were captured either way.
+      - name: Add new dividends, rebuild the target archive and check it
+        id: archive
+        if: ${{ !cancelled() }}
+        working-directory: portfolio-app
+        run: npm run refresh-analyst-views
+
+      - name: Commit & push the archive
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        run: |
+          git add portfolio-app/data/target-history/ portfolio-app/data/dividends.json portfolio-app/data/analyst-views.json
+          if git diff --staged --quiet; then
+            echo "Nothing new — skipping commit"
+          else
+            git commit -m "chore: refresh the backtest's analyst targets $(date -u +%Y-%m-%d)"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
           fi

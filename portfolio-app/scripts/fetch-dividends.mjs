@@ -34,16 +34,22 @@
  * Mirrors the other fetch scripts' Yahoo conventions (yahoo-finance2 v3 .chart(),
  * the .JK suffix) rather than importing them — see CLAUDE.md rule 4c.
  *
- * Usage:  node scripts/fetch-dividends.mjs [--out <path>]
- *         TICKERS=BBCA,BBRI node scripts/fetch-dividends.mjs   # subset, for spot checks
+ * ── Runs weekly, and only adds ───────────────────────────────────────────────
+ * A stock already on record is asked for its last 400 days, and only ex-dates that are new go in.
+ * Recorded dividends never change, and a stock Yahoo fails to answer for keeps what it had. (Lose
+ * a record and that stock's whole past would quietly be replayed at a zero yield.) A stock seen
+ * for the first time is fetched from 2010.
+ *
+ * Usage:  node scripts/fetch-dividends.mjs [--full] [--out <path>]   # --full rebuilds it all
+ *         TICKERS=BBCA,BBRI node scripts/fetch-dividends.mjs         # these stocks only
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import YahooFinance from 'yahoo-finance2'; // v3 — capitalised class import
-import { writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { ARCHIVE_UNIVERSE_JK, toBare, toJK, tierOf } from '../data/universe.js';
+import { TARGET_CAPTURE_JK, YAHOO_ONLY, toBare, toJK, tierOf } from '../data/universe.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = join(__dirname, '..', 'data');
@@ -60,15 +66,17 @@ const outPath = arg('--out', join(dataDir, 'dividends.json'));
 
 /**
  * Match the target archive's reach: every tier it spans, INCLUDING 'historical' (names that
- * have left the index). A point-in-time backtest holds those names in the years they were
- * constituents, so their dividends are part of the return it books.
+ * have left the index), plus the research list. A point-in-time backtest holds the former members
+ * in the years they were constituents, so their dividends are part of the return it books.
  */
 const TICKERS = process.env.TICKERS
   ? process.env.TICKERS.split(',').map(s => s.trim()).filter(Boolean).map(toJK)
-  : ARCHIVE_UNIVERSE_JK;
+  : TARGET_CAPTURE_JK;
 
 /** Far enough back to cover the target archive's 2011-08 start. */
 const HISTORY_START = '2010-01-01';
+/** For a stock already on record: over a year, so one missed week never costs a dividend. */
+const TOP_UP_DAYS = 400;
 
 const iso = d => new Date(d).toISOString().slice(0, 10);
 const round = (v, dp) => (Number.isFinite(v) ? Math.round(v * 10 ** dp) / 10 ** dp : null);
@@ -91,20 +99,23 @@ function closeAtOrBefore(dates, closes, target) {
 }
 
 async function main() {
+  const onRecord = !process.argv.includes('--full') && existsSync(outPath)
+    ? JSON.parse(readFileSync(outPath, 'utf8')).tickers : {};
   console.log('💰  Dividend history fetch — Yahoo Finance v3');
-  console.log(`    ${TICKERS.length} ticker(s) from ${HISTORY_START}\n`);
+  console.log(`    ${TICKERS.length} ticker(s): the last ${TOP_UP_DAYS} days, or from ${HISTORY_START} if new\n`);
 
   const end = iso(Date.now() + 86400000); // period2 is exclusive-ish
-  const tickers = {};
+  const topUpFrom = iso(Date.now() - TOP_UP_DAYS * 86400000);
+  const tickers = { ...onRecord };
   const failed = [];
-  let totalEvents = 0;
+  let added = 0;
 
   for (const yahooTicker of TICKERS) {
     const bare = toBare(yahooTicker);
     process.stdout.write(`  ↳ ${bare} … `);
     try {
       const r = await yahooFinance.chart(yahooTicker, {
-        period1: HISTORY_START, period2: end, interval: '1d', events: 'div',
+        period1: onRecord[bare] ? topUpFrom : HISTORY_START, period2: end, interval: '1d', events: 'div',
       });
 
       // Split-adjusted daily closes — the denominator, in the SAME space as `amount`.
@@ -115,11 +126,13 @@ async function main() {
         closes.push(q.close);
       }
 
-      const events = [];
+      const events = [...(onRecord[bare]?.events ?? [])];
+      const known = new Set(events.map(e => e.d));
       let skipped = 0;
       for (const d of r.events?.dividends ?? []) {
         if (!(d?.amount > 0) || !d.date) { skipped++; continue; }
         const exDate = iso(d.date);
+        if (known.has(exDate)) continue;
         const hit = closeAtOrBefore(dates, closes, exDate);
         if (!hit) { skipped++; continue; }
         const y = d.amount / hit.price;
@@ -135,8 +148,8 @@ async function main() {
       }
       events.sort((a, b) => a.d.localeCompare(b.d)); // ASCENDING — lookups binary-search
 
-      tickers[bare] = { tier: tierOf(bare) ?? 'untagged', events };
-      totalEvents += events.length;
+      tickers[bare] = { tier: tierOf(bare) ?? YAHOO_ONLY, events };
+      added += events.length - known.size;
       const span = events.length ? `${events[0].d} → ${events[events.length - 1].d}` : 'none';
       console.log(`ok (${String(events.length).padStart(3)} events, ${span}`
         + `${skipped ? `, ${skipped} skipped` : ''})`);
@@ -146,6 +159,7 @@ async function main() {
     }
   }
 
+  const totalEvents = Object.values(tickers).reduce((sum, t) => sum + t.events.length, 0);
   const payload = {
     generated: new Date().toISOString(),
     description:
@@ -170,7 +184,7 @@ async function main() {
 
   const kb = (JSON.stringify(payload).length / 1024).toFixed(0);
   console.log(`\n📦  ${outPath}  (${kb} KB)`);
-  console.log(`    ${payload.coverage.tickers} tickers · ${totalEvents} dividend events · `
+  console.log(`    ${payload.coverage.tickers} tickers · ${totalEvents} dividend events, ${added} new · `
     + `${payload.coverage.withEvents} names pay a dividend`);
   if (failed.length) console.log(`    ⚠️  failed: ${failed.join(', ')}`);
 }

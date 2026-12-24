@@ -4,18 +4,16 @@
  * The point-in-time analyst-target archive, READ FROM portfolio-app/data/analyst-views.json.
  *
  * Same contract as /api/rf: this route reads the committed archive and never talks to a
- * vendor. The archive is built offline by `npm run import-analyst-views` from the Bloomberg
- * exports; a serverless route cannot rebuild it and must not try.
+ * vendor. The archive is rebuilt every week by refresh-views.yml, from the Bloomberg exports and
+ * the Yahoo targets saved since; a serverless route cannot rebuild it and must not try.
  *
  * ── Why this route filters ───────────────────────────────────────────────────
- * The whole archive is ~1.3 MB across 86 tickers and 48k dated rows, and a workbench
+ * The whole archive is ~1.8 MB across 128 tickers and 67k dated rows, and a workbench
  * session needs only the names in its own (editable) universe. `tickers` selects them;
  * `from` clips the series to the walk-forward window the caller will actually score, since
  * a backtest starting in 2016 never reads a 2011 target.
  *
- * The ticker filter is the big lever, the clip a useful trim: on the default 25-name
- * universe the full archive goes 1.3 MB -> 471 KB by name, then -> 371 KB clipped to 2015
- * (~70 KB over the wire gzipped).
+ * The ticker filter is the big lever, the clip a useful trim.
  *
  * Both are pure subsetting: the response keeps the EXACT analyst-views.json shape, so
  * `makeViewLookup()` consumes it unchanged and the as-of semantics are identical. `coverage`
@@ -46,7 +44,7 @@ const ARCHIVE = join(__dirname, '..', 'portfolio-app', 'data', 'analyst-views.js
  */
 const ARCHIVE_CACHE = 'public, max-age=0, s-maxage=86400, stale-while-revalidate=604800';
 
-/** Guardrail: a caller asking for everything gets a bounded response, not 1.3 MB. */
+/** Guardrail: nobody backtests more names than this at once. */
 const MAX_TICKERS = 120;
 
 // One read per warm lambda — the file is committed and immutable between deploys.
@@ -136,6 +134,7 @@ export default withErrorHandling(async (req, res) => {
     if (!end || e > end) end = e;
     perTicker[tk] = {
       tier: rec.tier ?? null,
+      yahooFrom: rec.yahooFrom ?? null,   // first day the target is Yahoo's rather than Bloomberg's
       start: s, end: e, rows: targets.dates.length,
       divEvents: rec.div?.length ?? 0,
     };

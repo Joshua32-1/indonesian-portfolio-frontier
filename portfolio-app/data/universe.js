@@ -165,15 +165,22 @@ export const HISTORICAL_MEMBERS_JK = Object.freeze([
   'WIKA.JK', 'WSBP.JK', 'WSKT.JK', 'WTON.JK',
 ]);
 
-/** Every ticker the analyst-view archive covers: core ++ LQ45 ++ broad (86). */
+/** Every current name in the Bloomberg exports: core ++ LQ45 ++ broad (86). */
 export const EXTENDED_UNIVERSE_JK = Object.freeze([
   ...CORE_TIER_JK, ...LQ45_ADDITIONS_JK, ...BROAD_ADDITIONS_JK,
 ]);
 
-/** Every ticker with an archive entry, INCLUDING names that have left the index (126). */
+/** Every ticker in the Bloomberg exports, INCLUDING names that have left the index (126). */
 export const ARCHIVE_UNIVERSE_JK = Object.freeze([
   ...EXTENDED_UNIVERSE_JK, ...HISTORICAL_MEMBERS_JK,
 ]);
+
+/**
+ * Every stock whose Yahoo target and dividends are saved each week: the archive plus the research
+ * list, so a stock added to UNIVERSE_JK starts building a record by itself. A list for the archive
+ * only: it prices nothing, and the live test never reads it.
+ */
+export const TARGET_CAPTURE_JK = Object.freeze([...new Set([...ARCHIVE_UNIVERSE_JK, ...UNIVERSE_JK])]);
 
 /**
  * Tier order, widest last. 'historical' sits outside the nesting the first three describe:
@@ -192,8 +199,11 @@ export const UNIVERSE_TIER = Object.freeze(Object.fromEntries([
   ...HISTORICAL_MEMBERS_JK.map(t => [toBare(t), 'historical']),
 ]));
 
-/** Tier of a ticker ('BBCA' or 'BBCA.JK'), or null when it is outside the archive. */
+/** Tier of a ticker ('BBCA' or 'BBCA.JK'), or null when no Bloomberg export covers it. */
 export const tierOf = t => UNIVERSE_TIER[toBare(String(t).toUpperCase())] ?? null;
+
+/** The archive's label for those: a stock that came in through the weekly Yahoo save alone. */
+export const YAHOO_ONLY = 'yahoo';
 
 /**
  * The `.JK` tickers up to and including `tier`, in tier order — the NESTING view.

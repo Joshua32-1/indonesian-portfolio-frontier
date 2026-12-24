@@ -23,10 +23,10 @@
           "maxDrawdown": 0.3718
         },
         "analyst": {
-          "annReturn": 0.1328,
+          "annReturn": 0.1329,
           "low": 0.0947,
           "high": 0.1803,
-          "sharpe": 0.42,
+          "sharpe": 0.421,
           "maxDrawdown": 0.5077
         },
         "sample": {
@@ -44,11 +44,11 @@
           "maxDrawdown": 0.5101
         },
         "hybrid": {
-          "annReturn": 0.3194,
+          "annReturn": 0.3196,
           "low": 0.2609,
           "high": 0.4378,
-          "sharpe": 0.809,
-          "maxDrawdown": 0.4767
+          "sharpe": 0.81,
+          "maxDrawdown": 0.4764
         }
       },
       "EqualWeight": {
@@ -76,7 +76,7 @@
           "maxDrawdown": 0.4512
         },
         "analyst": {
-          "annReturn": -0.0074,
+          "annReturn": -0.0073,
           "low": -0.0166,
           "high": 0.0062,
           "sharpe": -0.126,
@@ -97,8 +97,8 @@
           "maxDrawdown": 0.6635
         },
         "hybrid": {
-          "annReturn": -0.071,
-          "low": -0.0903,
+          "annReturn": -0.0709,
+          "low": -0.0898,
           "high": -0.0609,
           "sharpe": -0.38,
           "maxDrawdown": 0.6053

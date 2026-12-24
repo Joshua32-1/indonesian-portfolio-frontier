@@ -10,7 +10,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import {
@@ -19,7 +19,7 @@ import {
 } from '../data/analyst-views.js';
 import {
   CORE_TIER_JK, LQ45_ADDITIONS_JK, BROAD_ADDITIONS_JK, EXTENDED_UNIVERSE_JK,
-  UNIVERSE_TIERS, tierOf, tierAtMost, toBare,
+  UNIVERSE_TIERS, YAHOO_ONLY, tierOf, tierAtMost, toBare,
 } from '../data/universe.js';
 import { ttmYieldAsOf, makeYieldLookup, shiftISO, DEFAULT_WINDOW_DAYS } from '../data/dividends.js';
 import { clipTargets } from '../../api/views.mjs';
@@ -113,6 +113,24 @@ ok('the gate reads no print after the lookup date',
   viewAsOf(lateJump, 'X', '2020-01-19') !== null && viewAsOf(lateJump, 'X', '2020-01-20') === null);
 ok('defaults are exported', DEFAULT_MAX_Q === 2 && DEFAULT_STABILITY.window === 26);
 
+// ── 2a3. the step from Bloomberg's targets to Yahoo's ─────────────────────────
+section('the step from Bloomberg to Yahoo');
+{
+  // Twelve drifting Bloomberg prints, then Yahoo's from the 13th, 40% higher.
+  const series = (after, extra) => {
+    const a = mkS([...Array.from({ length: 12 }, (_, i) => 100 + i), ...after], Array(12 + after.length).fill(100));
+    Object.assign(a.tickers.X, extra);
+    return a;
+  };
+  const yahoo = Array.from({ length: 6 }, (_, i) => 155 + i);
+  const from = { yahooFrom: '2020-01-13' };
+  ok('a change of source is not a jump', viewAsOf(series(yahoo, from), 'X', '2020-01-15')?.target === 157);
+  ok('…but the same step inside one source is', viewAsOf(series(yahoo, {}), 'X', '2020-01-15') === null);
+  ok('a real jump between two Yahoo targets still counts',
+    viewAsOf(series([155, 156, 260, 261], from), 'X', '2020-01-15') === null);
+  ok('the day before Yahoo starts still reads Bloomberg', viewAsOf(series(yahoo, from), 'X', '2020-01-12')?.target === 111);
+}
+
 // ── 2b. dated dividend yield ──────────────────────────────────────────────────
 section('dividends (dated TTM yield, look-ahead guard)');
 const DIV = { tickers: { AAA: { events: [
@@ -177,6 +195,41 @@ if (!existsSync(archivePath)) {
   ok('every target and price is positive', badVal.length === 0, badVal.join(', '));
   ok('coverage block present', Boolean(A.coverage?.start && A.coverage?.end && A.coverage?.perTicker));
   ok('documented approximations are recorded', Array.isArray(A.notes) && A.notes.length > 0);
+
+  // ── Yahoo's rows: only after Bloomberg's, and each one really saved that day ──
+  section("Yahoo's targets after Bloomberg's");
+  const jakarta = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' });
+  const saved = {};             // `${ticker} ${day taken}` -> [{ target, price, analysts }]
+  const keep = (tk, day, row) => { (saved[`${tk} ${day}`] ??= []).push(row); };
+  let newest = '';              // the live test's latest capture
+  for (const dir of ['view-history', 'target-history']) {
+    const path = join(__dirname, '..', 'data', dir);
+    for (const f of existsSync(path) ? readdirSync(path).filter(f => f.endsWith('.json')) : []) {
+      const cap = JSON.parse(readFileSync(join(path, f), 'utf8'));
+      const day = jakarta.format(new Date(cap.generated));
+      for (const a of cap.assets ?? []) keep(a.ticker, day, { target: a.forwardEstimates.meanTarget, price: a.currentPrice, analysts: a.forwardEstimates.totalAnalysts });
+      for (const [tk, r] of Object.entries(cap.targets ?? {})) keep(tk, day, { target: r.mean, price: r.price, analysts: r.analysts });
+      if (cap.assets && day > newest) newest = day;
+    }
+  }
+  const joined = tickers.filter(tk => A.tickers[tk].yahooFrom);
+  const unsaved = [], thin = [], close = [];
+  for (const tk of joined) {
+    const { yahooFrom, targets: { dates, target, price } } = A.tickers[tk];
+    dates.forEach((d, i) => {
+      if (d < yahooFrom) return;
+      const row = saved[`${tk} ${d}`]?.find(r => Math.abs(r.target - target[i]) < 0.006 && Math.abs(r.price - price[i]) < 0.006);
+      if (!row) unsaved.push(`${tk} ${d}`);
+      else if (!(row.analysts >= 3)) thin.push(`${tk} ${d}`);
+      if (i > 0 && daysBetweenISO(dates[i - 1], d) < 3) close.push(`${tk} ${d}`);
+    });
+  }
+  ok(`every Yahoo row was saved on the day it is dated (${joined.length} stocks)`, joined.length > 0 && !unsaved.length, unsaved.slice(0, 5).join(', '));
+  ok('each has at least three analysts behind it', !thin.length, thin.slice(0, 5).join(', '));
+  ok('no two targets less than three days apart', !close.length, close.slice(0, 5).join(', '));
+  const behind = CORE_TIER_JK.map(toBare).filter(tk => saved[`${tk} ${newest}`]?.[0].analysts >= 3
+    && daysBetweenISO(A.tickers[tk].targets.dates.at(-1), newest) >= 3);
+  ok(`the 25 live-test stocks reach the latest capture (${newest})`, !behind.length, behind.join(', '));
 
   // ── embedded dividend series ────────────────────────────────────────────────
   section('archive dividend series');
@@ -249,13 +302,14 @@ if (!existsSync(archivePath)) {
 
   // ── universe tiers ──────────────────────────────────────────────────────────
   section('universe tiers (core / lq45 / broad)');
+  const ARCHIVE_TIERS = [...UNIVERSE_TIERS, YAHOO_ONLY];
   const tiersSeen = tickers.map(tk => A.tickers[tk].tier);
   ok('every ticker carries a known tier',
-    tiersSeen.every(t => UNIVERSE_TIERS.includes(t)),
-    tickers.filter(tk => !UNIVERSE_TIERS.includes(A.tickers[tk].tier)).join(', '));
+    tiersSeen.every(t => ARCHIVE_TIERS.includes(t)),
+    tickers.filter(tk => !ARCHIVE_TIERS.includes(A.tickers[tk].tier)).join(', '));
   ok('the archive tier matches data/universe.js',
-    tickers.every(tk => A.tickers[tk].tier === tierOf(tk)),
-    tickers.filter(tk => A.tickers[tk].tier !== tierOf(tk)).join(', '));
+    tickers.every(tk => A.tickers[tk].tier === (tierOf(tk) ?? YAHOO_ONLY)),
+    tickers.filter(tk => A.tickers[tk].tier !== (tierOf(tk) ?? YAHOO_ONLY)).join(', '));
 
   const tierLists = [CORE_TIER_JK, LQ45_ADDITIONS_JK, BROAD_ADDITIONS_JK].map(l => l.map(toBare));
   const flat = tierLists.flat();
@@ -273,7 +327,7 @@ if (!existsSync(archivePath)) {
   const recount = {};
   for (const tk of tickers) recount[A.tickers[tk].tier] = (recount[A.tickers[tk].tier] ?? 0) + 1;
   ok('coverage.byTier counts match the ticker map',
-    UNIVERSE_TIERS.every(t => (byTier[t]?.tickers ?? 0) === (recount[t] ?? 0)),
+    ARCHIVE_TIERS.every(t => (byTier[t]?.tickers ?? 0) === (recount[t] ?? 0)),
     JSON.stringify(recount));
 
   // The core tier is a frozen archive label (CORE_TIER_JK), decoupled from the editable

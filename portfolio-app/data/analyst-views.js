@@ -13,6 +13,10 @@
  * dated after t. This is what makes a view-driven backtest look-ahead-free: at a
  * 2018 rebalance the optimizer sees the consensus target as it stood in 2018.
  *
+ * ── Two sources ──────────────────────────────────────────────────────────────
+ * A ticker's rows are Bloomberg's up to its last exported week and Yahoo's, saved weekly, from
+ * `yahooFrom` on. Each row pairs a target with the same source's price that day.
+ *
  * ── The dividend component of Q ──────────────────────────────────────────────
  * Q is a TOTAL return: (target - price)/price + y. `y` is a DATED trailing-12-month
  * yield read from the archive's embedded `div` series (built by fetch-dividends.mjs
@@ -96,8 +100,8 @@ export function daysBetweenISO(a, b) {
 
 /**
  * Index of the newest entry in an ASCENDING ISO date array with dates[i] <= asOf.
- * −1 when every entry postdates asOf. Binary search — the archive is ~48k rows across
- * 86 tickers and a walk-forward hits it once per (step × ticker).
+ * −1 when every entry postdates asOf. Binary search — the archive is ~67k rows across
+ * 130 tickers and a walk-forward hits it once per (step × ticker).
  */
 export function idxAsOf(dates, asOf) {
   let lo = 0, hi = dates.length - 1, ans = -1;
@@ -133,11 +137,15 @@ function ttmDividendYield(div, asOf) {
  * Consensus quality over the `window` prints ENDING AT index `i` (inclusive).
  * Returns { frozenFrac, maxJump, obs } or null when there is too little history to judge.
  * Reads only indices <= i, so it can never see a revision that had not happened yet.
+ *
+ * `seam` is the index of the first Yahoo row. The step onto it changes source, and for most stocks
+ * spans four months, so it says nothing about how the consensus moves from week to week.
  */
-function consensusQuality(target, i, { window, minObs }) {
+function consensusQuality(target, i, { window, minObs }, seam) {
   const lo = Math.max(1, i - window + 1);
   let frozen = 0, maxJump = 0, obs = 0;
   for (let k = lo; k <= i; k++) {
+    if (k === seam) continue;
     const a = target[k - 1], b = target[k];
     if (!(a > 0) || !(b > 0)) continue;
     const d = Math.abs(Math.log(b / a));
@@ -194,15 +202,17 @@ export function viewAsOf(archive, ticker, asOf, {
   // Quality gate BEFORE the view is built: an abandoned or one-analyst consensus is not a
   // weak view to be down-weighted, it is an absent one. Returning null hands the caller
   // back to its own estimator, exactly as the staleness cutoff does.
-  const qual = stability ? consensusQuality(target, i, stability) : null;
+  const first = rec.yahooFrom ? idxAsOf(dates, rec.yahooFrom) : -1;
+  const seam = dates[first] === rec.yahooFrom ? first : -1;
+  const qual = stability ? consensusQuality(target, i, stability, seam) : null;
   if (qual && (qual.frozenFrac > stability.maxFrozenFrac || qual.maxJump > stability.maxJump)) {
     return null;
   }
 
-  // Upside is computed from Bloomberg's OWN contemporaneous price, not the Yahoo
-  // series the backtest trades on. The two differ (adjusted vs raw close, and a
-  // Wed-vs-Fri date offset), and it is the RATIO that carries the analyst's view —
-  // mixing sources here would inject a spurious few percent into every step.
+  // Upside is computed from the price recorded WITH the target, not the series the
+  // backtest trades on. The two differ (adjusted vs raw close, and a day or more
+  // apart), and it is the RATIO that carries the analyst's view — mixing them here
+  // would inject a spurious few percent into every step.
   const upsideRaw = (t - p) / p;
   // DATED yield where the dividend record covers the name, else the static snapshot
   // value. The static path is a documented approximation and now a narrow fallback:

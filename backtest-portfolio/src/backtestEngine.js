@@ -1786,7 +1786,8 @@ export function runLiveStrategy(data, includedTickers, opts = {}) {
   if (ANALYST_MODES.includes(viewMode) && viewCoverage.coverage < 1) {
     const rest = viewMode === 'analyst' && priorMode !== 'none' ? 'stay at the prior' : 'use the past-year return alone';
     warnings.push(`Analyst targets exist for ${(viewCoverage.coverage * 100).toFixed(0)}% of stock-dates in this window. The rest ${rest}.`);
-    // The archive is exported by hand, so it runs out. Unsaid, a run would read as analyst-driven to the end.
+    // Targets are saved weekly. If that ever stops they run out, and unsaid, a run would still read
+    // as analyst-driven to the end.
     const { unservedTail } = viewCoverage;
     if (unservedTail > 0 && unservedTail < contexts.length) {
       const which = unservedTail === 1 ? 'The last rebalance' : `The last ${unservedTail} rebalances`;

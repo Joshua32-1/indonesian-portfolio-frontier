@@ -2,7 +2,8 @@
  * import-analyst-views.mjs
  * ─────────────────────────────────────────────────────────────────────────────
  * Builds data/analyst-views.json — the POINT-IN-TIME archive of analyst 12-month
- * price targets that the backtester reads for its view-driven μ.
+ * price targets that the backtester reads for its view-driven μ: Bloomberg's up to each
+ * stock's last exported week, Yahoo's (saved weekly) from there on.
  *
  * This mirrors the BI-Rate pattern (bi-rate-seed.js + bi-rate.json + bi-rate.js):
  * a committed raw source of record, a generated archive, and a pure lookup module.
@@ -31,15 +32,20 @@
  *       so merging would interleave two cadences). Each ticker is tagged with the
  *       universe TIER it came from — see data/universe.js.
  *
- *   data/view-history/views-*.json                     ENRICHMENT (optional)
- *       The weekly capture archive. Bloomberg gives only the CONSENSUS MEAN target —
- *       no low/high and no analyst count — so the captures supply the dated
- *       dispersion + coverage that Black-Litterman's Ω needs. They do NOT contribute
- *       targets: keeping Bloomberg as the sole target spine avoids a mid-series
- *       source seam (captures land on Fridays, Bloomberg on Wednesdays).
+ *   data/view-history/views-*.json                     YAHOO CAPTURES (optional)
+ *   data/target-history/targets-*.json
+ *       Yahoo's targets, saved every week: the live test's 25 stocks since June 2026
+ *       (view-history), every stock since 24 December 2026 (target-history). They do two jobs.
+ *         1. TARGETS after a stock's last Bloomberg row, each with Yahoo's own price that day.
+ *            Where both exist Bloomberg wins, so a newer export moves the join by itself.
+ *            `yahooFrom` on the ticker is the first day of them.
+ *         2. Dated dispersion and analyst counts for Black-Litterman's Ω, which Bloomberg's
+ *            export does not carry.
+ *       A row is dated by the day it was TAKEN. view-history files are named after the Friday
+ *       before, but were saved on the Sunday or later.
  *
  *   data/dividends.json                                DATED DIVIDEND YIELD (optional)
- *       Built by scripts/fetch-dividends.mjs. Supplies the `y` in Q = upside + y as a
+ *       Kept up to date by scripts/fetch-dividends.mjs. Supplies the `y` in Q = upside + y as a
  *       DATED trailing-12-month yield instead of one present-day number. Before this
  *       existed, y came from the snapshot: a single current value applied to every
  *       step back to 2011, and present for only 13 of 86 names (the snapshot holds
@@ -60,7 +66,7 @@
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { UNIVERSE_TIERS, tierOf } from '../data/universe.js';
+import { UNIVERSE_TIERS, YAHOO_ONLY, tierOf } from '../data/universe.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = join(__dirname, '..', 'data');
@@ -71,6 +77,19 @@ function arg(flag, fallback) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 const outPath = arg('--out', join(dataDir, 'analyst-views.json'));
+
+/**
+ * One or two analysts are an opinion, not a consensus, and the backtest trusts every target
+ * equally. Yahoo gives the count, so these can be left out. Bloomberg's export does not, which is
+ * why the lookup judges its targets by how they move (analyst-views.js, DEFAULT_STABILITY).
+ */
+const MIN_ANALYSTS = 3;
+
+/**
+ * Both captures can land in the same week. One target a week is plenty, and more would shorten the
+ * six months of prints the lookup judges a consensus by.
+ */
+const MIN_SPACING_DAYS = 3;
 
 // ── minimal RFC-4180 CSV parser ───────────────────────────────────────────────
 // Hand-rolled rather than a dependency: the repo is dependency-light and this is
@@ -269,35 +288,48 @@ if (existsSync(perTickerDir)) {
   }
 }
 
-// ── 2. capture archive → dated Ω enrichment (dispersion + analyst coverage) ────
-const viewDir = join(dataDir, 'view-history');
-const enrich = new Map(); // ticker -> [{ d, analysts, dispersion }]
-let captureFiles = 0;
-if (existsSync(viewDir)) {
-  const files = readdirSync(viewDir).filter(f => /^views-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
-  captureFiles = files.length;
-  for (const f of files) {
-    let cap;
-    try { cap = JSON.parse(readFileSync(join(viewDir, f), 'utf8')); }
-    catch { console.warn(`⚠️   ${f}: unreadable — skipped.`); continue; }
-    const asOf = toISO(cap.asOf) ?? toISO(f.slice(6, 16));
-    if (!asOf) continue;
-    for (const a of cap.assets ?? []) {
-      const fe = a.forwardEstimates ?? {};
-      const mean = fe.meanTarget;
-      if (!mean || mean <= 0) continue;
-      const lo = Math.min(fe.lowTarget ?? mean, mean, fe.highTarget ?? mean);
-      const hi = Math.max(fe.lowTarget ?? mean, mean, fe.highTarget ?? mean);
-      const list = enrich.get(a.ticker) ?? [];
-      list.push({
-        d: asOf,
-        analysts: fe.totalAnalysts ?? null,
-        dispersion: round(Math.max(0, (hi - lo) / mean), 4),
-      });
-      enrich.set(a.ticker, list);
-    }
+// ── 2. weekly Yahoo captures → targets after Bloomberg's last row, plus dated Ω enrichment ──────
+const jakartaDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' });
+const captures = [];            // [{ file, taken, rows: [{ ticker, mean, low, high, analysts, price }] }]
+function readCaptures(dir, rowsOf) {
+  const path = join(dataDir, dir);
+  if (!existsSync(path)) return;
+  for (const f of readdirSync(path).filter(f => /^(views|targets)-\d{4}-\d{2}-\d{2}\.json$/.test(f))) {
+    try {
+      const cap = JSON.parse(readFileSync(join(path, f), 'utf8'));
+      captures.push({ file: `${dir}/${f}`, taken: jakartaDay.format(new Date(cap.generated)), rows: rowsOf(cap) });
+    } catch { console.warn(`⚠️   ${f}: unreadable — skipped.`); }
   }
 }
+readCaptures('view-history', cap => cap.assets.map(({ ticker, currentPrice: price, forwardEstimates: fe }) => ({
+  ticker, mean: fe.meanTarget, low: fe.lowTarget, high: fe.highTarget, analysts: fe.totalAnalysts, price,
+})));
+readCaptures('target-history', cap => Object.entries(cap.targets).map(([ticker, row]) => ({ ticker, ...row })));
+captures.sort((a, b) => a.taken.localeCompare(b.taken)); // a stable sort: on a shared day the live test's own record is first
+
+const enrich = new Map();       // ticker -> [{ d, analysts, dispersion }]
+const yahooFrom = new Map();    // ticker -> the first day its target is Yahoo's
+const newest = new Map([...spine].map(([ticker, rows]) => [ticker, [...rows.keys()].sort().at(-1)]));
+const due = (last, taken) => !last || daysBetween(last, taken) >= MIN_SPACING_DAYS;
+let yahooRows = 0;
+for (const { taken, rows } of captures) {
+  for (const { ticker, mean, low, high, analysts, price } of rows) {
+    if (!(mean > 0)) continue;
+    const seen = enrich.get(ticker) ?? [];
+    if (due(seen.at(-1)?.d, taken)) {
+      const lo = Math.min(low ?? mean, mean), hi = Math.max(high ?? mean, mean);
+      seen.push({ d: taken, analysts: analysts ?? null, dispersion: round((hi - lo) / mean, 4) });
+      enrich.set(ticker, seen);
+    }
+    if (!(price > 0) || !(analysts >= MIN_ANALYSTS) || !due(newest.get(ticker), taken)) continue;
+    if (!spine.has(ticker)) spine.set(ticker, new Map());
+    spine.get(ticker).set(taken, { target: mean, price });
+    newest.set(ticker, taken);
+    if (!yahooFrom.has(ticker)) yahooFrom.set(ticker, taken);
+    yahooRows++;
+  }
+}
+console.log(`  + Yahoo: ${yahooRows} dated targets for ${yahooFrom.size} stocks after Bloomberg's last row, from ${captures.length} captures`);
 
 // ── 2b. dividend record → dated yield series ──────────────────────────────────
 // Embedded into the archive (rather than read alongside it) so analyst-views.js stays
@@ -368,9 +400,12 @@ for (const [ticker, m] of [...spine.entries()].sort((a, b) => a[0].localeCompare
   const newestCap = eList.length ? eList[eList.length - 1] : null;
 
   const dv = divSeries.get(ticker) ?? null;
+  const tier = tierOf(ticker) ?? (origin.has(ticker) ? 'untagged' : YAHOO_ONLY);
+  const joined = yahooFrom.has(ticker) ? { yahooFrom: yahooFrom.get(ticker) } : {};
   tickersOut[ticker] = {
-    tier: tierOf(ticker) ?? 'untagged',        // 'core' | 'lq45' | 'broad'
-    source: origin.get(ticker) ?? null,
+    tier,                                      // 'core' | 'lq45' | 'broad' | 'historical' | 'yahoo'
+    source: origin.get(ticker) ?? null,        // the Bloomberg file, for the rows before yahooFrom
+    ...joined,
     ...(dv?.length ? { div: dv } : {}),        // DATED yield; absent ⇒ static fallback
     static: {
       dividendYield: st.dividendYield ?? 0,
@@ -382,7 +417,8 @@ for (const [ticker, m] of [...spine.entries()].sort((a, b) => a[0].localeCompare
   };
 
   perTicker[ticker] = {
-    tier: tierOf(ticker) ?? 'untagged',
+    tier,
+    ...joined,
     divEvents: dv?.length ?? 0,
     start: dates[0], end: dates[dates.length - 1], rows: dates.length,
     maxGapDays: gaps.length ? Math.max(...gaps) : 0,
@@ -411,12 +447,13 @@ const out = {
   generated: new Date().toISOString(),
   description:
     'Point-in-time analyst 12-month price targets per ticker. Targets are the Bloomberg '
-    + 'consensus mean ("12M Tgt Px") paired with the contemporaneous Bloomberg price, so the '
-    + 'implied upside is source-consistent and independent of the Yahoo price series the '
-    + 'backtest trades on. Dates are AS-OF: a lookup at time t must take the newest row '
-    + 'with date <= t. Every ticker carries the universe `tier` it entered through '
+    + 'consensus mean ("12M Tgt Px") up to the last exported week, and Yahoo\'s mean target, saved '
+    + 'weekly, from the ticker\'s `yahooFrom` date on. Each is paired with its own source\'s price of '
+    + 'that day, so the implied upside is consistent. Dates are AS-OF: a lookup at time t must take '
+    + 'the newest row with date <= t. Every ticker carries the universe `tier` it entered through '
     + "('core' = CORE_TIER_JK, the original 25 research names, 'lq45' = LQ45 names the archive was missing, 'broad' = wider "
-    + 'IHSG names) — see data/universe.js. Read via data/analyst-views.js — do not hand-edit.',
+    + "IHSG names, 'historical' = former LQ45 members, 'yahoo' = no Bloomberg export covers it) — see "
+    + 'data/universe.js. Read via data/analyst-views.js — do not hand-edit.',
   horizonMonths: 12,
   coverage: {
     start: globalStart, end: globalEnd,
@@ -425,10 +462,14 @@ const out = {
   },
   sources: {
     bloomberg: {
-      files: spineSources, field: '12M Tgt Px', role: 'target spines', rows: totalRows,
+      files: spineSources, field: '12M Tgt Px', role: 'target spines', rows: totalRows - yahooRows,
       precedence: 'a ticker belongs to the FIRST file listed that carries it; later blocks for the same name are skipped, not merged',
     },
-    capture: { dir: 'view-history/', files: captureFiles, role: 'dated dispersion + analyst coverage (Omega); contributes no targets' },
+    yahoo: {
+      dirs: ['view-history/', 'target-history/'], files: captures.length, rows: yahooRows, tickers: yahooFrom.size,
+      latest: captures.at(-1)?.taken ?? null, minAnalysts: MIN_ANALYSTS,
+      role: 'targets after each ticker\'s last Bloomberg row; dated dispersion + analyst coverage (Omega) throughout',
+    },
     ...(divMeta ? { dividends: { ...divMeta, role: 'DATED trailing-12-month yield — the y in Q = upside + y', tickers: [...divSeries.keys()].length } } : {}),
     snapshot: { file: 'live-market-snapshot.json', role: 'static per-ticker dividend yield / dispersion / analyst-count fallback' },
     ...(supplements.length ? { supplements: { dir: 'analyst-views-raw/per-ticker/', role: 'per-ticker corrections for truncated vendor blocks; win on a shared date', entries: supplements } } : {}),
@@ -441,13 +482,15 @@ const out = {
     'APPROXIMATION — names the dividend record does not reach still fall back to the STATIC '
     + 'snapshot yield (one present-day number at every historical step), and to 0 when the '
     + 'snapshot lacks them too. viewAsOf reports which was used via `dividendSource`.',
-    'APPROXIMATION — analyst count and target dispersion are static before the first weekly capture '
-    + '(2026-06-19). They drive Black-Litterman Omega only; the target spine itself is fully dated.',
-    'Bloomberg rows are Wednesdays; the backtest rebalances on the weekly (Friday) bar, so the as-of '
-    + 'lookup picks up a view 2 days old at most on a fresh week. No look-ahead.',
+    `APPROXIMATION — analyst count and target dispersion are static before the first weekly capture (${captures[0]?.taken}). `
+    + 'They drive Black-Litterman Omega only; the target spine itself is fully dated.',
+    'Bloomberg rows are Wednesdays or Thursdays; Yahoo rows carry the day they were saved, usually a '
+    + 'Sunday. The backtest keys each week by its Tuesday and trades at the Friday close. No look-ahead.',
+    `A Yahoo target needs at least ${MIN_ANALYSTS} analysts behind it. The step from the last Bloomberg target to the `
+    + 'first Yahoo one is a change of source, not a revision, and the consensus-quality gate skips it.',
     'The archive is WIDER than the optimizer/forward-test universe. tier=core is the original 25 '
     + 'research names (CORE_TIER_JK); tier=lq45 and tier=broad exist so a backtest or sweep can opt into a '
-    + 'larger opportunity set. Adding a name here does NOT add it to any fetch script.',
+    + 'larger opportunity set. Adding a name here does NOT add it to any price fetch.',
     'Coverage is NOT uniform — see coverage.perTicker. Names with late starts or long gaps fall back '
     + 'to the trailing sample mean at steps the archive cannot cover (see analyst-views.js staleness).',
   ],
@@ -460,14 +503,13 @@ writeFileSync(outPath, JSON.stringify(out) + '\n');
 const kb = (readFileSync(outPath).length / 1024).toFixed(0);
 console.log(`\n✅  ${outPath}  (${kb} KB)`);
 console.log(`    ${out.coverage.tickers} tickers · ${totalRows.toLocaleString('en-US')} dated targets · ${globalStart} → ${globalEnd}`);
-console.log(`    enrichment: ${captureFiles} weekly capture(s)`);
-console.log('    tiers: ' + [...UNIVERSE_TIERS, 'untagged']
+console.log('    tiers: ' + [...UNIVERSE_TIERS, YAHOO_ONLY, 'untagged']
   .filter(t => byTier[t])
   .map(t => `${t} ${byTier[t].tickers}`).join(' · ') + '\n');
 
 const avgRows = totalRows / out.coverage.tickers;
 console.log(`    ${'ticker'.padEnd(7)}${'tier'.padEnd(7)}${'rows'.padStart(6)}${'start'.padStart(13)}${'end'.padStart(13)}${'maxGap'.padStart(8)}`);
-for (const tier of [...UNIVERSE_TIERS, 'untagged']) {
+for (const tier of [...UNIVERSE_TIERS, YAHOO_ONLY, 'untagged']) {
   const names = byTier[tier]?.names ?? [];
   if (!names.length) continue;
   console.log(`    ── ${tier} (${names.length}) ${'─'.repeat(Math.max(0, 40 - tier.length))}`);

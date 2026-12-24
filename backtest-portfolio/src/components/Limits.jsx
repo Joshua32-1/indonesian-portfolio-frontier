@@ -1,8 +1,23 @@
-import { day } from '../../../live-dashboard-portfolio/src/labels.js';
+import { day, monthName } from '../../../live-dashboard-portfolio/src/labels.js';
 import { COST, DEFAULT_WINDOW_START } from '../backtestEngine.js';
 
+/** Where these stocks' analyst targets come from. Bloomberg's end on slightly different days, so say the month. */
+function targetSources(views, stocks) {
+  const records = stocks.map(t => views?.tickers[t]).filter(Boolean);
+  const bloomberg = records.flatMap(({ yahooFrom, targets: { dates } }) => (
+    dates.filter(d => !yahooFrom || d < yahooFrom).slice(-1))).sort();
+  const yahoo = records.filter(r => r.yahooFrom).map(r => r.targets.dates.at(-1)).sort();
+  if (!bloomberg.length && !yahoo.length) return null;
+  const last = bloomberg[Math.floor(bloomberg.length / 2)];
+  const until = last && `${monthName(last)} ${last.slice(0, 4)}`;
+  if (!yahoo.length) return `Takes analyst targets from Bloomberg, up to ${until}.`;
+  return `Takes analyst targets from ${last ? `Bloomberg up to ${until}, then from ` : ''}Yahoo Finance, saved every week.`
+    + ` The newest are from ${day(yahoo.at(-1))}.`;
+}
+
 /** How a run works, and what it leaves out. */
-export default function Limits({ result, hasViews }) {
+export default function Limits({ result, views, stocks }) {
+  const sources = targetSources(views, stocks);
   return (
     <section className="wf-panel">
       <header><h2>How it works, and what it can't tell you</h2></header>
@@ -11,6 +26,7 @@ export default function Limits({ result, hasViews }) {
           <h3>Each rebalance</h3>
           <ul>
             <li>Uses prices up to that Friday's close and analyst targets published by then. Nothing later.</li>
+            {sources && <li>{sources}</li>}
             <li>
               Measures risk from daily volatility and a year of weekly correlations. To temper noise, volatilities are
               pulled toward their average and correlations toward zero.
@@ -32,7 +48,7 @@ export default function Limits({ result, hasViews }) {
             <li>The stocks were chosen today. The hindsight chart above shows how much that is worth.</li>
             <li>It trades at the same Friday close it computes weights from. A real order would fill later.</li>
             <li>The market cap prior uses today's share counts. The live test uses the square root of market cap.</li>
-            {hasViews && (
+            {sources && (
               <li>
                 Every analyst target gets the same trust, because how many analysts stood behind it is only on record from
                 2026. The live test trusts well-covered stocks more.

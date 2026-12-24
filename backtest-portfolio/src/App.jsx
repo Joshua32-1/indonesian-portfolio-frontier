@@ -166,7 +166,7 @@ function Explorer({ history, views, setup, onSetup, standalone }) {
             onPick={change} onRun={slow && asked !== comparison ? () => { setStopped(null); setAsked(comparison); } : null} />
           <StrategyTable result={view.result} setup={view.setup} onPick={strategy => change({ strategy })} />
           <Book result={view.result} setup={view.setup} />
-          <Limits result={view.result} hasViews={Boolean(views)} />
+          <Limits result={view.result} views={views} stocks={stocks} />
         </div>
       )}
       {standalone && <ReferencePanel tickers={history.tickers} stocks={stocks} />}
