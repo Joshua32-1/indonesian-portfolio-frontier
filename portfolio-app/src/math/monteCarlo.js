@@ -261,7 +261,7 @@ function optimizePortfolio(objective, assets, constraintOpts, startWeights, { ma
             assets,
             constraintOpts,
           );
-          const trialScore = objective(trial);
+          const trialScore = objective(trial, score + 1e-10);
           if (trialScore > score + 1e-10) {
             w = trial;
             score = trialScore;
@@ -902,6 +902,7 @@ function enforcePortfolioConstraints(weights, assets, { sectorCaps = {}, maxPosi
 
 /** λ values swept for the robustness frontier overlay. */
 const FRONTIER_LAMBDAS = [0, 0.10, 0.20, 0.35, 0.50, 0.75, 1.0];
+const sameLambda = (a, b) => Math.abs(a - b) < 1e-8;
 
 /**
  * Builds the scenario bank: samples all PERT/BL paths, computes Cholesky,
@@ -924,6 +925,7 @@ export function buildScenarioBank({
   maxPositionCap   = 1,
   userPositionCaps = {},
   priorMode        = 'cap',   // BL equilibrium prior: 'cap' (default, unchanged) | 'shrunk' | 'equal'
+  signal           = 'analyst', // BL views: one of SIGNALS (returnSignals.js). No effect without BL.
 }) {
   const cfg = normalizeFactorConfig(factorConfig ?? {});
   const factorActive = isFactorModelActive(cfg);
@@ -948,6 +950,7 @@ export function buildScenarioBank({
         factorConfig: cfg,
         maxAnalysts: factors.maxAnalysts,
         riskFreeRate,
+        signal,
       });
     }
   }
@@ -1001,6 +1004,8 @@ export function runMonteCarloSimulation({
   deterministicStarts = false,
   optimizerPaths      = ROBUST_SUBSAMPLE_SIZE,
   priorMode           = 'cap',   // BL equilibrium prior (forwarded to buildScenarioBank)
+  signal              = 'analyst', // BL views: one of SIGNALS (forwarded to buildScenarioBank)
+  onProgress          = null,    // called with the share done (0–1) after each slow solve
 }) {
   const n = assets.length;
   const empty = {
@@ -1021,7 +1026,7 @@ export function runMonteCarloSimulation({
   // shocks are reused exactly — optimizer sees the same objective surface every click.
   const bank = prebuiltBank ?? buildScenarioBank({
     assets, covMatrix, factorConfig, iterations, optimizerPaths,
-    riskFreeRate, maxPositionCap, userPositionCaps, priorMode,
+    riskFreeRate, maxPositionCap, userPositionCaps, priorMode, signal,
   });
   const {
     scenarios, simCov, blContext, choleskyL,
@@ -1050,9 +1055,15 @@ export function runMonteCarloSimulation({
     deterministicStarts,
     ...sharedRobustResources,
   };
+  // Nearly all the time goes into this solve and the ones for the other λ in Phase 7.
+  const solves = 1 + FRONTIER_LAMBDAS.filter(lambda => !sameLambda(lambda, tailPenalty)).length;
+  let solved = 0;
+  const onSolved = () => onProgress?.(++solved / (solves + 1));
+
   const { weights: robustWeights, avgMeans, portfolioSharpe: robustSharpe } = findRobustPortfolio(
     scenarios, simCov, assets, robustOpts,
   );
+  onSolved();
   const robustMetrics = portfolioMetrics(robustWeights, avgMeans, simCov, riskFreeRate);
 
   const robustPortfolio = {
@@ -1083,7 +1094,7 @@ export function runMonteCarloSimulation({
   // ── Phase 7: robustness frontier sweep (λ levels, reuse scenarios) ─────────
   const frontierPoints = computeRobustnessFrontier(
     scenarios, simCov, assets, robustOpts, FRONTIER_LAMBDAS,
-    { pinnedRobust: { weights: robustWeights, avgMeans, tailPenalty } },
+    { pinnedRobust: { weights: robustWeights, avgMeans, tailPenalty }, onSolved },
   );
 
   // ── Phase 7.5: scenarioStats using the bank's pre-drawn reporting shocks ────
@@ -1094,7 +1105,7 @@ export function runMonteCarloSimulation({
     scenarioStats: computeScenarioStats(fp.weights, scenarios, simCov, riskFreeRate, choleskyL, reportingShocks),
   }));
 
-  const activePoint = enrichedFrontierPoints.find(fp => Math.abs(fp.lambda - tailPenalty) < 1e-8);
+  const activePoint = enrichedFrontierPoints.find(fp => sameLambda(fp.lambda, tailPenalty));
   robustPortfolio.scenarioStats = activePoint?.scenarioStats
     ?? computeScenarioStats(robustWeights, scenarios, simCov, riskFreeRate, choleskyL, reportingShocks);
 
@@ -1199,7 +1210,7 @@ export function evaluateStressScenarios(assets, weights) {
  * Reuses scenarios and (when provided) shared shock/subsample resources.
  * The point at the active tailPenalty reuses pinnedRobust weights exactly.
  */
-function computeRobustnessFrontier(scenarios, covMatrix, assets, baseOpts, lambdas, { pinnedRobust } = {}) {
+function computeRobustnessFrontier(scenarios, covMatrix, assets, baseOpts, lambdas, { pinnedRobust, onSolved } = {}) {
   const activeLambda = pinnedRobust?.tailPenalty ?? baseOpts.tailPenalty;
   const resultsByLambda = new Map();
 
@@ -1217,7 +1228,7 @@ function computeRobustnessFrontier(scenarios, covMatrix, assets, baseOpts, lambd
   }
 
   const sweepLambdas = [...lambdas]
-    .filter(lambda => !(pinnedRobust && Math.abs(lambda - activeLambda) < 1e-8))
+    .filter(lambda => !(pinnedRobust && sameLambda(lambda, activeLambda)))
     .sort((a, b) => a - b);
 
   let warmStart = pinnedRobust?.weights ?? null;
@@ -1229,6 +1240,7 @@ function computeRobustnessFrontier(scenarios, covMatrix, assets, baseOpts, lambd
       randomRestarts: 8,
       startWeights: warmStart,
     });
+    onSolved?.();
     warmStart = weights;
     const risk = Math.sqrt(portfolioVariance(weights, covMatrix));
     const ret = portfolioReturn(weights, avgMeans);

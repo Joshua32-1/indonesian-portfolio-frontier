@@ -56,14 +56,18 @@ function pearsonR(x, y) {
  */
 
 /**
- * Maps a Yahoo weekly bar to the canonical Tuesday week key used by IDX listings.
+ * Maps a Yahoo weekly bar to one key per trading week, that week's Tuesday.
  *
- * Most .JK tickers anchor weekly bars on Tuesday. Some listings (e.g. NCKL) use
- * Sunday dates exactly two days earlier for the same economic week — naive ISO-week
- * bucketing would slip those bars into the adjacent week, so we normalise explicitly:
+ * A bar is stamped with the midnight it starts at in Jakarta, which is the day before in UTC. So a
+ * week that starts on Monday carries a Sunday date, and the latest-trade row Yahoo appends carries
+ * a real weekday:
  *   • Tuesday → unchanged
- *   • Sunday  → +2 days (the matching Tuesday for that weekly period)
+ *   • Sunday  → +2 days
  *   • Other weekdays → Tuesday of the same Mon–Sun calendar week
+ *
+ * This only lines names up when all of them were fetched from a Monday. Bars that start on a
+ * Saturday carry a Friday date and close the FOLLOWING Friday, yet land here on the Tuesday before.
+ * See FULL_HISTORY in data/fetch-snapshot.js.
  *
  * @param {string} isoDate — YYYY-MM-DD
  * @returns {string}

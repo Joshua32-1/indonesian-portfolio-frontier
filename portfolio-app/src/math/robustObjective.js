@@ -161,6 +161,38 @@ export function computeTailMetrics(returns, riskFreeRate) {
 }
 
 /**
+ * Returns w → tail gap (mean − CVaR 5%) of the portfolio's realized path returns: the number
+ * computeTailMetrics gives for computeRealizedPortfolioReturns, about ten times faster.
+ *
+ * A path's realized asset returns do not depend on the weights, so they are worked out once
+ * instead of on every call. The sums run in the same order as in those two functions, which
+ * makes the result equal to the last bit, and so every optimized weight too.
+ */
+function buildTailGap(scenarios, shockMatrix, sigDiag) {
+  const paths = scenarios.length;
+  const realized = sigDiag.map((varDiag, j) =>
+    Float64Array.from(scenarios, (means, t) => realizedSimpleReturn(means[j], shockMatrix[t][j], varDiag)));
+  const cut = Math.max(1, Math.floor(paths * 0.05));
+  const returns = new Float64Array(paths);
+
+  return (w) => {
+    returns.fill(0);
+    for (let j = 0; j < realized.length; j++) {
+      const weight = w[j], column = realized[j];
+      if (weight === 0) continue;
+      for (let t = 0; t < paths; t++) returns[t] += weight * column[t];
+    }
+    returns.sort();
+    let sum = 0, worst = 0;
+    for (let t = 0; t < paths; t++) {
+      sum += returns[t];
+      if (t === cut - 1) worst = sum;
+    }
+    return sum / paths - worst / cut;
+  };
+}
+
+/**
  * Builds the objective function used during robust portfolio optimisation.
  *
  * @param {{
@@ -181,7 +213,9 @@ export function computeTailMetrics(returns, riskFreeRate) {
  *                                        giving lognormal asset returns with E[r_j]=μ_j
  *                                        and correlated shocks matching Σ exactly.
  * }} opts
- * @returns {(w: number[]) => number}
+ * @returns {(w: number[], toBeat?: number) => number}  `toBeat` is optional: once the Sharpe
+ *   ratio alone cannot beat it, the function returns that ratio and skips the tail work,
+ *   because penalties only ever lower a score. Fine for "is this better?", not for a score.
  */
 export function buildObjectiveFn({
   mode,
@@ -215,19 +249,17 @@ export function buildObjectiveFn({
     };
   }
 
-  // Ito drift correction per asset: ln(1+μ) − Σᵢᵢ/2
-  const sigDiag = realizationShocks ? covDiag(covMatrix) : null;
+  const tailGapOf = tailPenalty > 0 && sigmaRef > 1e-10 && realizationShocks
+    ? buildTailGap(subsampleScenarios, realizationShocks, covDiag(covMatrix))
+    : null;
 
-  return (w) => {
+  return (w, toBeat = -Infinity) => {
     const risk = Math.sqrt(portfolioVariance(w, covMatrix));
     const baseSharpe = sharpeRatio(portfolioReturn(w, avgMeans), risk, riskFreeRate);
+    if (baseSharpe <= toBeat) return baseSharpe;
 
     let penalty = 0;
-    if (tailPenalty > 0 && sigmaRef > 1e-10 && realizationShocks) {
-      const rets = computeRealizedPortfolioReturns(w, subsampleScenarios, realizationShocks, sigDiag);
-      const { tailGap } = computeTailMetrics(rets, riskFreeRate);
-      penalty += tailPenalty * (tailGap / sigmaRef);
-    }
+    if (tailGapOf) penalty += tailPenalty * (tailGapOf(w) / sigmaRef);
 
     if (turnoverCost) penalty += turnoverCost(w);
 

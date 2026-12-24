@@ -14,7 +14,10 @@ import {
   computeEquilibriumReturns,
   buildBlackLittermanContext,
   computePosteriorReturns,
+  blackLittermanPosterior,
 } from '../src/math/blackLitterman.js';
+import { trailingMeanReturns, averageViews, MIN_TRAILING_OBS, NO_VIEW } from '../src/math/returnSignals.js';
+import { repairPrints } from '../src/math/pricePrints.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const snap = JSON.parse(readFileSync(join(__dirname, '../data/live-market-snapshot.json'), 'utf8'));
@@ -208,6 +211,85 @@ console.log('\n─── Black-Litterman units ───────────
   });
   check('τ fallback is 0.03 (DEFAULT_FACTOR_CONFIG)', ctxDefault.tau === 0.03,
     `got ${ctxDefault.tau}`);
+}
+
+// ── Bad price prints (pricePrints.js) ─────────────────────────────────────
+console.log('\n─── Bad price prints ────────────────────────────────────────');
+{
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  check('one bar at a tenth of the price takes the price before it',
+    same(repairPrints([1000, 1010, 101, 1020, 1015]), [1000, 1010, 1010, 1020, 1015]));
+  check('two bad bars with a good one between them are both repaired',
+    same(repairPrints([1000, 100, 1010, 101, 1020]), [1000, 1000, 1010, 1010, 1020]));
+  check('a crash that stays down is left alone', same(repairPrints([1000, 400, 390, 410]), [1000, 400, 390, 410]));
+  check('a split is left alone', same(repairPrints([1000, 200, 205, 198]), [1000, 200, 205, 198]));
+  check('a crash that recovers half is left alone', same(repairPrints([1000, 400, 700, 690]), [1000, 400, 700, 690]));
+  check('ordinary moves and the last bar are left alone', same(repairPrints([1000, 1250, 1000, 100]), [1000, 1250, 1000, 100]));
+  const input = [1000, 100, 1000];
+  repairPrints(input);
+  check('the input is not changed', same(input, [1000, 100, 1000]));
+}
+
+// ── Return signals (returnSignals.js) ─────────────────────────────────────
+// The past-year return and its blend with the analyst view. The backtester and the forward
+// test both take them from here.
+console.log('\n─── Return signals ──────────────────────────────────────────');
+{
+  const n = assets.length;
+  const maxDiff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+
+  // Units: r a day is e^(252r) a year. The ½σ² turns that into the simple return the objective
+  // expects, and robustObjective's ln(1+μ) − Σᵢᵢ/2 has to give the log drift back.
+  const daily = 0.0004, oneYear = [{ meta: { dailyReturns: Array(252).fill(daily) } }];
+  const [mu] = trailingMeanReturns(oneYear, [[0.09]]);
+  check('past-year return of a steady 0.04% a day is e^(252·0.0004 + σ²/2) − 1',
+    Math.abs(mu - (Math.exp(252 * daily + 0.045) - 1)) < 1e-12);
+  check('…and converts back to the same log drift', Math.abs(Math.log(1 + mu) - 0.045 - 252 * daily) < 1e-12);
+  check('too short a history gives no estimate',
+    trailingMeanReturns([{ meta: { dailyReturns: Array(MIN_TRAILING_OBS - 1).fill(daily) } }], [[0.09]])[0] === null);
+
+  // Averaging two views and halving ω must be exactly Black-Litterman with both views present.
+  // Reference: absorb the first view, then the second, each through the plain posterior. Feeding
+  // in the unit vectors reads off the covariance left after the first.
+  const tau = 0.03;
+  const pi = assets.map((_, i) => 0.10 + 0.01 * i);
+  const first = assets.map((_, i) => 0.25 - 0.02 * i), second = assets.map((_, i) => -0.05 + 0.03 * i);
+  const omega = covMatrix.map((row, i) => 0.05 * row[i]);
+  const after = blackLittermanPosterior({ pi, Q: first, omega, covMatrix, tau });
+  const columns = assets.map((_, j) => blackLittermanPosterior({
+    pi: Array(n).fill(0), Q: omega.map((w, i) => (i === j ? w : 0)), omega, covMatrix, tau,
+  }));
+  const left = columns.map((_, i) => columns.map(c => c[i]));
+  const stacked = blackLittermanPosterior({ pi: after, Q: second, omega, covMatrix: left, tau: 1 });
+  const merged = averageViews([first, second], omega);
+  const once = blackLittermanPosterior({ pi, ...merged, covMatrix, tau });
+  check('two views averaged at ω/2 = the same two views absorbed one after the other',
+    maxDiff(once, stacked) < 1e-9, `max diff ${maxDiff(once, stacked).toExponential(2)}`);
+
+  const partial = averageViews([[0.2, null, null], [0.1, 0.1, null]], [1, 1, 1]);
+  check('one view stands alone at full ω, none is ignored',
+    Math.abs(partial.Q[0] - 0.15) < 1e-15 && partial.omega[0] === 0.5
+    && partial.Q[1] === 0.1 && partial.omega[1] === 1
+    && partial.Q[2] === null && partial.omega[2] === NO_VIEW);
+
+  const capWeights = Array(n).fill(1 / n);
+  const context = (signal, omegaScale = 0.05) => buildBlackLittermanContext({
+    assets, covMatrix, capWeights, maxAnalysts: 30, riskFreeRate: snap.riskFreeRate,
+    factorConfig: { ...DEFAULT_FACTOR_CONFIG, omegaScale }, ...(signal && { signal }),
+  });
+  const posterior = (draw, ...args) => computePosteriorReturns(draw, covMatrix, context(...args));
+  const pastYear = trailingMeanReturns(assets, covMatrix);
+  check('no signal given = the analyst signal, to the last bit',
+    maxDiff(posterior(first), posterior(first, 'analyst')) === 0);
+  check('past-year signal ignores the analyst draw',
+    maxDiff(posterior(first, 'trailing1y'), posterior(second, 'trailing1y')) === 0);
+  check('past-year signal, trusted fully, is the past-year return',
+    maxDiff(posterior(first, 'trailing1y', 1e-9), pastYear) < 1e-4);
+  check('both, trusted fully, is the average of the two',
+    maxDiff(posterior(first, 'both', 1e-9), pastYear.map((v, i) => (v + first[i]) / 2)) < 1e-4);
+  let refused = false;
+  try { context('momentum'); } catch { refused = true; }
+  check('an unknown signal is refused', refused);
 }
 
 // ── Sharpe estimator (performance.js) ─────────────────────────────────────

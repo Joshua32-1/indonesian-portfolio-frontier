@@ -33,6 +33,7 @@ import { dirname, join } from 'path';
 import { computeCorrelationFromDateRange, computeCovarianceMatrix, MIN_CORR_OBS } from '../src/math/matrixEngine.js';
 import { runMonteCarloSimulation } from '../src/math/monteCarlo.js';
 import { DEFAULT_FACTOR_CONFIG } from '../src/math/factorConfig.js';
+import { SIGNALS } from '../src/math/returnSignals.js';
 import { DEFAULT_SIM_CONFIG } from '../src/math/simConfig.js';
 import { buildSectorCapsForSectors } from '../src/math/sectorCaps.js';
 import { BI_RATE_FALLBACK } from '../data/bi-rate.js';
@@ -58,10 +59,17 @@ const pathsOverride = pathsIdx >= 0 ? Number(args[pathsIdx + 1]) : null;
 //   --methodology pert|bl   pert = legacy PERT consensus (BL off); bl = Black-Litterman
 //   --prior-mode cap|shrunk|equal   BL equilibrium prior (bl only)
 //   --tau <number>          BL prior-vs-views blend (bl only)
+//   --signal analyst|trailing1y|both   where expected returns come from (bl only). Marks the run
+//                           as part of the SECOND test, whose streams are tagged
+//                           `<signal>-<prior>-t<NN>` and need a --monday-weeks snapshot.
+//                           Without it the run belongs to the original 300 streams.
+//   --max-weight <fraction>  limit per stock, over optimizer-config.json (the second test uses 0.20)
 const argVal = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const methodologyArg = argVal('--methodology');
 const priorModeArg   = argVal('--prior-mode');
 const tauArg         = argVal('--tau');
+const signalArg      = argVal('--signal');
+const maxWeightArg   = argVal('--max-weight');
 // --emit <file>: write this config's streams to an artifact instead of appending
 // portfolios.json (so parallel cron jobs never clobber the shared file).
 const emitArg        = argVal('--emit');
@@ -125,16 +133,35 @@ if (!['cap', 'shrunk', 'equal'].includes(priorMode)) {
 }
 const tau = tauArg != null ? Number(tauArg) : (factorConfig.tau ?? 0.03);
 if (!(tau > 0)) { console.error(`Invalid --tau: "${tauArg}" (expected positive number)`); process.exit(1); }
+if (args.includes('--signal')) {
+  if (!SIGNALS.includes(signalArg)) {
+    console.error(`Invalid --signal: "${signalArg}" (expected ${SIGNALS.join('|')})`); process.exit(1);
+  }
+  if (methodology !== 'bl') { console.error('--signal needs --methodology bl: PERT samples analyst targets directly.'); process.exit(1); }
+  // The second test runs without the first one's week fault (FORWARD-TEST.md), so refuse bars that have it.
+  const weekdays = new Set(assets.map(a => new Date(`${a.priceHistory.dates.at(-2)}T12:00:00Z`).getUTCDay()));
+  if (weekdays.size > 1) {
+    console.error(
+      'Weekly bars start on different days for different stocks. The second test needs them aligned:\n' +
+      '  cd portfolio-app && npm run fetch-snapshot:forward -- --monday-weeks',
+    );
+    process.exit(1);
+  }
+}
 // Apply to the factor config: BL on/off + τ. (PERT ⇒ BL inactive ⇒ prior/τ are no-ops.)
 factorConfig.useFactorModel = methodology === 'bl';
 if (methodology === 'bl') factorConfig.tau = tau;
-// Config tag for composite ids: `pert` or `bl-<prior>-t<NN>` (NN = round(τ·100), e.g. t03).
+// Config tag for composite ids: `pert`, `bl-<prior>-t<NN>` or, in the second test,
+// `<signal>-<prior>-t<NN>` (NN = round(τ·100), e.g. t03).
 const tauTag = String(Math.round(tau * 100)).padStart(2, '0');
-const configTag = methodology === 'pert' ? 'pert' : `bl-${priorMode}-t${tauTag}`;
+const configTag = methodology === 'pert' ? 'pert' : `${signalArg ?? 'bl'}-${priorMode}-t${tauTag}`;
 const simConfig      = { ...DEFAULT_SIM_CONFIG, ...(cfg.simConfig ?? {}) };
 if (pathsOverride) simConfig.optimizerPaths = pathsOverride;
 const iterations     = iterOverride ?? cfg.mcIterations ?? 100000;
-const maxPositionCap = cfg.maxPositionCap ?? 1.0;
+const maxPositionCap = maxWeightArg != null ? Number(maxWeightArg) : (cfg.maxPositionCap ?? 1.0);
+if (!(maxPositionCap * assets.length >= 1 && maxPositionCap <= 1)) {
+  console.error(`Invalid --max-weight: "${maxWeightArg}" (expected a fraction that ${assets.length} stocks can fill)`); process.exit(1);
+}
 const volHalfLife    = cfg.volHalfLife ?? 63;
 const corrStart      = cfg.corrStart ?? '1900-01-01';
 const corrEnd        = cfg.corrEnd ?? '2100-01-01';
@@ -151,6 +178,8 @@ console.log(`  iterations:     ${iterations.toLocaleString('en-US')}`);
 console.log(`  corr window:    ${corrStart} → ${corrEnd}  ·  volHalfLife=${volHalfLife}`);
 console.log(`  factor model:   ${factorConfig.useFactorModel ? 'ON (BL τ=' + factorConfig.tau + ')' : 'OFF (legacy PERT)'}`);
 console.log(`  methodology:    ${methodology}  ·  prior=${methodology === 'bl' ? priorMode : '—'}  ·  tag=${configTag}`);
+if (signalArg) console.log(`  signal:         ${signalArg}  ·  second test, aligned weeks`);
+if (maxPositionCap < 1) console.log(`  limit:          ${(maxPositionCap * 100).toFixed(0)}% per stock`);
 console.log(`  robust:         ${simConfig.robustMode}  ·  λ=${simConfig.tailPenalty}  ·  paths=${simConfig.optimizerPaths}`);
 
 // ── Correlation + covariance ────────────────────────────────────────────────
@@ -181,6 +210,7 @@ const result = runMonteCarloSimulation({
   deterministicStarts: simConfig.deterministicStarts,
   optimizerPaths:      simConfig.optimizerPaths,
   priorMode,
+  signal:              signalArg ?? 'analyst',
 });
 console.log(`  done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 

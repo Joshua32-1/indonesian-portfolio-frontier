@@ -30,7 +30,7 @@ import {
   DEFAULT_VOL_HALF_LIFE,
   SQRT_252,
 } from './math/matrixEngine.js';
-import { runMonteCarloSimulation, buildScenarioBank, evaluateStressScenarios } from './math/monteCarlo.js';
+import { evaluateStressScenarios } from './math/monteCarlo.js';
 import {
   MIN_SECTOR_CAP,
   buildSectorCapsForSectors,
@@ -92,17 +92,20 @@ const styles = {
   appSub:     { fontSize: 8, color: '#334155', letterSpacing: 1.5, marginTop: 2 },
   headerRight:{ display: 'flex', alignItems: 'center', gap: 10 },
   lastRun:    { fontSize: 8, color: '#64748B', letterSpacing: 0.5 },
-  rfBadge:    { background: '#0A1628', border: '1px solid #1E3A5F', borderRadius: 4, padding: '3px 8px', fontSize: 9, color: '#64748B', fontWeight: 700, letterSpacing: 1 },
-  tabBar:     { display: 'flex', alignItems: 'center', gap: 0, padding: '0 20px', borderBottom: '1px solid #0A1628', background: '#07111E', position: 'sticky', top: 45, zIndex: 99 },
-  tabBtn:     { background: 'none', border: 'none', borderBottom: '2px solid transparent', padding: '10px 18px', fontSize: 10, fontWeight: 700, letterSpacing: 1, cursor: 'pointer', fontFamily: 'inherit', transition: 'color 0.15s, border-color 0.15s' },
-  regenBtn:   { marginLeft: 'auto', padding: '7px 16px', background: 'linear-gradient(135deg,#0F2337,#1E3A5F)', border: '1px solid #00CFFD44', borderRadius: 5, color: '#00CFFD', fontSize: 10, fontWeight: 800, letterSpacing: 1, fontFamily: 'inherit' },
+  rfBadge:    { whiteSpace: 'nowrap', background: '#0A1628', border: '1px solid #1E3A5F', borderRadius: 4, padding: '3px 8px', fontSize: 9, color: '#64748B', fontWeight: 700, letterSpacing: 1 },
+  tabBar:     { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0, padding: '0 20px', borderBottom: '1px solid #0A1628', background: '#07111E', position: 'sticky', top: 45, zIndex: 99 },
+  tabBtn:     { whiteSpace: 'nowrap', background: 'none', border: 'none', borderBottom: '2px solid transparent', padding: '10px 18px', fontSize: 10, fontWeight: 700, letterSpacing: 1, cursor: 'pointer', fontFamily: 'inherit', transition: 'color 0.15s, border-color 0.15s' },
+  regenBtn:   { whiteSpace: 'nowrap', marginLeft: 'auto', padding: '7px 16px', background: 'linear-gradient(135deg,#0F2337,#1E3A5F)', border: '1px solid #00CFFD44', borderRadius: 5, color: '#00CFFD', fontSize: 10, fontWeight: 800, letterSpacing: 1, fontFamily: 'inherit' },
   main:       { padding: 16, minHeight: 'calc(100vh - 90px)' },
   centred:    { height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#030A14', fontFamily: 'monospace' },
   bigSpinner: { width: 32, height: 32, border: '3px solid #0F2337', borderTopColor: '#00CFFD', borderRadius: '50%', animation: 'spin 0.8s linear infinite' },
 };
 
 const ws = {
-  layout:   { display: 'grid', gridTemplateColumns: '1fr 380px', gap: 16, alignItems: 'start' },
+  // Two columns with a 380px side, or one column when they don't both fit.
+  layout:   { display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' },
+  main:     { flex: '999 1 0', minWidth: 'min(100%, 540px)', boxSizing: 'border-box', overflowX: 'auto' },
+  side:     { flex: '1 1 min(380px, 100%)', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 },
   panel:    { background: '#07111E', border: '1px solid #0F2337', borderRadius: 8, padding: '14px 16px', marginBottom: 12 },
   assetRow: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 6, transition: 'all 0.12s', userSelect: 'none' },
   capRow:   { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 },
@@ -181,7 +184,14 @@ export default function App({ snapshot = null, chrome = true } = {}) {
   const [assetMaxWeights,  setAssetMaxWeights]  = useState({}); // ticker → max weight fraction (0–1)
 
   // ── Scenario bank ─────────────────────────────────────────────────────────
-  const scenarioBankRef  = useRef(null);
+  // The bank and the simulation live in a worker (simulationWorker.js), so ending the
+  // worker also drops the bank.
+  const simWorkerRef = useRef(null);
+  const endSimWorker = useCallback(() => {
+    simWorkerRef.current?.terminate();
+    simWorkerRef.current = null;
+  }, []);
+  useEffect(() => endSimWorker, [endSimWorker]);
   const [bankInfo, setBankInfo] = useState(null); // { builtAt, pathCount, optimizerPaths }
   const [snapshotGenerated, setSnapshotGenerated] = useState('');
 
@@ -195,6 +205,7 @@ export default function App({ snapshot = null, chrome = true } = {}) {
   // ── Simulation state (single bundle keeps Analytics in sync) ─────────────
   const [lastRun,   setLastRun]   = useState(null);
   const [isRunning, setIsRunning] = useState(false);
+  const [progress,  setProgress]  = useState(0);      // share of the current run that is done
   const [simError,  setSimError]  = useState(null);
 
   const simResult = lastRun?.simResult ?? null;
@@ -241,7 +252,8 @@ export default function App({ snapshot = null, chrome = true } = {}) {
       // A prior run's results describe the previous universe — clear them so
       // Analytics can't show weights for tickers that are no longer loaded.
       setLastRun(null);
-      scenarioBankRef.current = null;
+      endSimWorker();
+      setIsRunning(false);
       setBankInfo(null);
       hydrate(snapshot);
       return;
@@ -252,14 +264,16 @@ export default function App({ snapshot = null, chrome = true } = {}) {
       .then(snap => { if (!cancelled) hydrate(snap); })
       .catch(err => { if (!cancelled) { setLoadError(err.message); setLoadStatus('error'); } });
     return () => { cancelled = true; };
-  }, [snapshot, hydrate]);
+  }, [snapshot, hydrate, endSimWorker]);
 
   // ── 1b. Overlay the cron-refreshed BI-Rate ────────────────────────────────
   // live-market-snapshot.json is only as fresh as the last fetch-snapshot run, but
   // data/bi-rate.json is rewritten by the weekday cron — so on a stale snapshot (or a
   // `vite` start that skipped predev) this is the fresher number. Both are served from
   // publicDir. Failure is silent: the snapshot value already loaded is a fine default.
+  // A snapshot handed in by the workbench already carries the archive's current rate.
   useEffect(() => {
+    if (snapshot) return;
     fetch('/bi-rate.json')
       .then(r => (r.ok ? r.json() : null))
       .then(c => {
@@ -268,7 +282,7 @@ export default function App({ snapshot = null, chrome = true } = {}) {
         setRfEffective(c.effective ?? null);
       })
       .catch(() => { /* keep the snapshot's r_f */ });
-  }, []);
+  }, [snapshot]);
 
   // Sync sector cap entries when snapshot sectors change (preserve user overrides).
   useEffect(() => {
@@ -303,103 +317,76 @@ export default function App({ snapshot = null, chrome = true } = {}) {
   }, [activeAssets, activeKey]);
 
   // ── 2b. Regenerate Simulation ─────────────────────────────────────────────
-  const handleRegenerate = useCallback(() => {
+  const handleRegenerate = useCallback(({ freshBank = false } = {}) => {
     if (activeAssets.length < 2) return;
     setIsRunning(true);
+    setProgress(0);
+    setSimError(null);
+    const fail = (err) => {
+      console.error('Simulation failed:', err);
+      setSimError(err?.message || 'Simulation failed');
+      setIsRunning(false);
+    };
 
-    setTimeout(() => {
-      try {
-        setSimError(null);
+    try {
+      if (!assets.some(a => a.priceHistory?.dates?.length)) {
+        throw new Error('Price history missing — run npm run fetch-snapshot');
+      }
 
-        if (!assets.some(a => a.priceHistory?.dates?.length)) {
-          throw new Error('Price history missing — run npm run fetch-snapshot');
-        }
+      let corrWindowStart = corrStart;
+      let corrWindowEnd = corrEnd;
+      let { matrix, obs } = computeCorrelationFromDateRange(activeAssets, corrWindowStart, corrWindowEnd);
 
-        let corrWindowStart = corrStart;
-        let corrWindowEnd = corrEnd;
-        let { matrix, obs } = computeCorrelationFromDateRange(activeAssets, corrWindowStart, corrWindowEnd);
-
-        if (obs < MIN_CORR_OBS) {
-          const aligned = alignedHistoryRange(activeAssets);
-          if (aligned) {
-            const fallback = computeCorrelationFromDateRange(activeAssets, aligned.min, todayISO());
-            if (fallback.obs > obs) {
-              matrix = fallback.matrix;
-              obs = fallback.obs;
-              corrWindowStart = aligned.min;
-              corrWindowEnd = todayISO();
-            }
+      if (obs < MIN_CORR_OBS) {
+        const aligned = alignedHistoryRange(activeAssets);
+        if (aligned) {
+          const fallback = computeCorrelationFromDateRange(activeAssets, aligned.min, todayISO());
+          if (fallback.obs > obs) {
+            matrix = fallback.matrix;
+            obs = fallback.obs;
+            corrWindowStart = aligned.min;
+            corrWindowEnd = todayISO();
           }
         }
+      }
 
-        const { covMatrix } = computeCovarianceMatrix(matrix, activeAssets, {
-          volHalfLife,
-          shrinkage: simConfig.shrinkage,
-          nObs: obs,
-        });
+      const { covMatrix } = computeCovarianceMatrix(matrix, activeAssets, {
+        volHalfLife,
+        shrinkage: simConfig.shrinkage,
+        nObs: obs,
+      });
 
-        // Convert currentWeights from { ticker: pct } to per-asset fraction array
-        const cwFractions = activeAssets.map(a => (currentWeights[a.ticker] ?? 0) / 100);
-        const hasCW = cwFractions.some(w => w > 0);
+      // Convert currentWeights from { ticker: pct } to per-asset fraction array
+      const cwFractions = activeAssets.map(a => (currentWeights[a.ticker] ?? 0) / 100);
+      const hasCW = cwFractions.some(w => w > 0);
 
-        const userCaps = Object.fromEntries(
-          activeAssets
-            .filter(a => Number.isFinite(assetMaxWeights[a.ticker]))
-            .map(a => [a.ticker, assetMaxWeights[a.ticker]]),
-        );
+      const userCaps = Object.fromEntries(
+        activeAssets
+          .filter(a => Number.isFinite(assetMaxWeights[a.ticker]))
+          .map(a => [a.ticker, assetMaxWeights[a.ticker]]),
+      );
 
-        // ── Bank: build once per distinct (snapshot/corr/factorConfig) tuple ──
-        const newBankKey = computeBankKey({
-          activeTickers: activeSet,
-          corrStart, corrEnd, volHalfLife,
-          shrinkage: simConfig.shrinkage,
-          factorConfig,
-          mcIterations,
-          optimizerPaths: simConfig.optimizerPaths,
-          riskFreeRate,
-          maxPositionCap,
-          snapshotGenerated,
-        });
+      // ── Bank: build once per distinct (snapshot/corr/factorConfig) tuple ──
+      const bankKey = computeBankKey({
+        activeTickers: activeSet,
+        corrStart, corrEnd, volHalfLife,
+        shrinkage: simConfig.shrinkage,
+        factorConfig,
+        mcIterations,
+        optimizerPaths: simConfig.optimizerPaths,
+        riskFreeRate,
+        maxPositionCap,
+        snapshotGenerated,
+      });
 
-        let bank = scenarioBankRef.current;
-        if (!bank || bank.bankKey !== newBankKey) {
-          bank = buildScenarioBank({
-            assets: activeAssets,
-            covMatrix,
-            factorConfig,
-            iterations: mcIterations,
-            optimizerPaths: simConfig.optimizerPaths,
-            riskFreeRate,
-            maxPositionCap,
-            userPositionCaps: userCaps,
-          });
-          bank.bankKey = newBankKey;
-          scenarioBankRef.current = bank;
+      const finish = (result, rebuilt) => {
+        if (rebuilt) {
           setBankInfo({
             builtAt:       new Date().toLocaleTimeString(),
             pathCount:     mcIterations,
             optimizerPaths: simConfig.optimizerPaths,
           });
         }
-
-        const result = runMonteCarloSimulation({
-          assets: activeAssets,
-          covMatrix,
-          sectorCaps,
-          maxPositionCap,
-          riskFreeRate,
-          iterations: mcIterations,
-          factorConfig,
-          robustMode:         simConfig.robustMode,
-          tailPenalty:        simConfig.tailPenalty,
-          currentWeights:     hasCW ? cwFractions : null,
-          turnoverPenalty:    hasCW ? simConfig.turnoverPenalty : 0,
-          userPositionCaps:   userCaps,
-          prebuiltBank:       bank,
-          deterministicStarts: simConfig.deterministicStarts,
-          optimizerPaths:     simConfig.optimizerPaths,
-        });
-
         setLastRun({
           simResult: result,
           covMatrix,
@@ -427,20 +414,48 @@ export default function App({ snapshot = null, chrome = true } = {}) {
           },
         });
         setActiveTab(2);
-      } catch (err) {
-        console.error('Simulation failed:', err);
-        setSimError(err?.message ?? 'Simulation failed');
-      } finally {
         setIsRunning(false);
-      }
-    }, 30);
-  }, [activeAssets, activeSet, corrStart, corrEnd, volHalfLife, mcIterations, sectorCaps, maxPositionCap, riskFreeRate, factorConfig, assets, simConfig, currentWeights, assetMaxWeights, benchmark, snapshotGenerated]);
+      };
+
+      simWorkerRef.current ??= new Worker(new URL('./simulationWorker.js', import.meta.url), { type: 'module' });
+      const worker = simWorkerRef.current;
+      worker.onmessage = ({ data: { progress: share, error, result, rebuilt } }) => {
+        if (share != null) setProgress(share);
+        else if (error) fail(new Error(error));
+        else finish(result, rebuilt);
+      };
+      worker.onerror = (event) => {
+        endSimWorker();
+        fail(new Error(event.message || 'The simulation could not start.'));
+      };
+
+      const shared = {
+        assets: activeAssets, covMatrix, factorConfig, iterations: mcIterations,
+        optimizerPaths: simConfig.optimizerPaths, riskFreeRate, maxPositionCap, userPositionCaps: userCaps,
+      };
+      worker.postMessage({
+        bankKey,
+        freshBank,
+        bankInput: shared,
+        runInput: {
+          ...shared,
+          sectorCaps,
+          robustMode:         simConfig.robustMode,
+          tailPenalty:        simConfig.tailPenalty,
+          currentWeights:     hasCW ? cwFractions : null,
+          turnoverPenalty:    hasCW ? simConfig.turnoverPenalty : 0,
+          deterministicStarts: simConfig.deterministicStarts,
+        },
+      });
+    } catch (err) {
+      fail(err);
+    }
+  }, [activeAssets, activeSet, corrStart, corrEnd, volHalfLife, mcIterations, sectorCaps, maxPositionCap, riskFreeRate, factorConfig, assets, simConfig, currentWeights, assetMaxWeights, benchmark, snapshotGenerated, endSimWorker]);
 
   // ── Refresh bank: forces a new MC draw on next REGENERATE ────────────────
   const handleRefreshBank = useCallback(() => {
-    scenarioBankRef.current = null;
     setBankInfo(null);
-    handleRegenerate();
+    handleRegenerate({ freshBank: true });
   }, [handleRegenerate]);
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -530,7 +545,7 @@ export default function App({ snapshot = null, chrome = true } = {}) {
         ))}
         {/* Regenerate sits in the tab bar for quick access */}
         <button
-          onClick={handleRegenerate}
+          onClick={() => handleRegenerate()}
           disabled={isRunning || activeAssets.length < 2}
           style={{
             ...styles.regenBtn,
@@ -538,7 +553,7 @@ export default function App({ snapshot = null, chrome = true } = {}) {
             cursor:  (isRunning || activeAssets.length < 2) ? 'not-allowed' : 'pointer',
           }}
         >
-          {isRunning ? '⟳ RUNNING…' : `▶ REGENERATE  (${mcIterations.toLocaleString()} PATHS)`}
+          {isRunning ? `⟳ RUNNING… ${Math.round(progress * 100)}%` : `▶ REGENERATE  (${mcIterations.toLocaleString()} PATHS)`}
         </button>
         {/* Embedded: the run meta and r_f have no header to live in, so they ride
             along after the action button. */}
@@ -637,6 +652,7 @@ export default function App({ snapshot = null, chrome = true } = {}) {
         {activeTab === 3 && (
           <AnalyticsTab
             lastRun={lastRun}
+            isRunning={isRunning}
             simError={simError}
             riskFreeRate={riskFreeRate}
             sectorColors={sectorColors}
@@ -686,7 +702,7 @@ function WorkspaceTab({ assets, activeSet, onToggle, sectorCaps, onSectorCapChan
     <div style={ws.layout}>
 
       {/* ── LEFT: Asset Universe ─────────────────────────────────────── */}
-      <div style={ws.panel}>
+      <div style={{ ...ws.panel, ...ws.main }}>
         <SectionHeader>ASSET UNIVERSE — {activeSet.size} / {assets.length} ACTIVE</SectionHeader>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 6px', opacity: 0.55 }}>
           <div style={{ width: 14 }} />
@@ -699,7 +715,7 @@ function WorkspaceTab({ assets, activeSet, onToggle, sectorCaps, onSectorCapChan
           <div style={{ flex: '0 0 28px', fontSize: 7, color: '#334155', letterSpacing: 0.8, textAlign: 'right' }}>EST</div>
           <div style={{ flex: '0 0 52px', fontSize: 7, color: '#334155', letterSpacing: 0.8, textAlign: 'right' }}>MAX WT</div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 'max-content' }}>
           {assets.map(a => {
             const active = activeSet.has(a.ticker);
             const col    = getSectorColor(a.sector, sectorColors);
@@ -843,7 +859,7 @@ function WorkspaceTab({ assets, activeSet, onToggle, sectorCaps, onSectorCapChan
       </div>
 
       {/* ── RIGHT: Controls ──────────────────────────────────────────── */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={ws.side}>
 
         {/* Single-stock cap */}
         <div style={ws.panel}>
@@ -1275,7 +1291,17 @@ function buildPortfolioVariants(mvp, robustPortfolio, frontierPoints, activeTail
   return variants;
 }
 
-function AnalyticsTab({ lastRun, simError, riskFreeRate, sectorColors, benchmark, factorConfig }) {
+function AnalyticsTab({ lastRun, isRunning, simError, riskFreeRate, sectorColors, benchmark, factorConfig }) {
+  if (!lastRun && isRunning) {
+    return (
+      <div style={an.empty}>
+        <div style={{ color: '#E2E8F0', fontWeight: 700, fontSize: 13 }}>Running the simulation</div>
+        <p style={{ color: '#94A3B8', lineHeight: 1.6, margin: 0 }}>
+          This can take a minute or two. The rest of the site keeps working meanwhile.
+        </p>
+      </div>
+    );
+  }
   if (!lastRun) {
     return (
       <div style={an.empty}>
