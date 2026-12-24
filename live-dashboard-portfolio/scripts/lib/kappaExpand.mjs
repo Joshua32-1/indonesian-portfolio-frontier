@@ -17,6 +17,10 @@
  * The blend mirrors the backtester exactly so forward-test κ means what backtest κ
  * means — see backtest-portfolio/src/backtestEngine.js: driftWeights (L198),
  * blendTowardDrift (L674), minVarTurnoverPenalized (L225).
+ *
+ * A SECOND TEST with its own start date asks where expected returns should come from:
+ *   54 streams = signal{analyst,trailing1y,both} × prior{cap,shrunk,equal} × 6 variants,
+ *   at τ=0.03, κ=0 and at most 20% per stock. id = `<base>@<signal>-<prior>-t03`. See FORWARD-TEST.md.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -44,6 +48,14 @@ export const CONFIGS = [
   }))),
 ];
 
+/** The second test's configs. The names match optimize.mjs --signal (src/math/returnSignals.js). */
+export const SIGNALS = ['analyst', 'trailing1y', 'both'];
+/** Without a limit the 1-year return can put 80% in one stock, and the arm would test that stock's luck. */
+export const SECOND_TEST_MAX_WEIGHT = 0.20;
+export const SECOND_TEST_CONFIGS = SIGNALS.flatMap(signal => PRIORS.map(prior => ({
+  methodology: 'bl', signal, prior, tau: 0.03, tag: `${signal}-${prior}-t03`,
+})));
+
 /** Stream id: `<base>@<tag>` for κ=0 (unchanged), `<base>@<tag>-k<KK>` for κ>0. */
 export const streamId = (base, tag, kappa) =>
   kappa === 0 ? `${base}@${tag}` : `${base}@${tag}-${kappaTag(kappa)}`;
@@ -64,6 +76,15 @@ export function buildMatrix() {
       }))
     )
   );
+}
+
+/** The second test's 54 empty streams. `inception` is the date their first weights take effect. */
+export function buildSecondTest(inception) {
+  return SECOND_TEST_CONFIGS.flatMap(({ methodology, signal, prior, tau, tag }) =>
+    BASES.map(({ base, label }) => ({
+      id: streamId(base, tag, 0), base, methodology, signal, prior, tau, kappa: 0,
+      maxWeight: SECOND_TEST_MAX_WEIGHT, inception, label, rebalances: [],
+    })));
 }
 
 // ── κ blend (mirrors backtest-portfolio/src/backtestEngine.js) ────────────────

@@ -20,6 +20,11 @@
  * effective date by blending the κ=0 target toward each variant's own drifted prior
  * weights — a post-hoc turnover penalty that mirrors the backtester's blendTowardDrift.
  *
+ * The SECOND TEST (FORWARD-TEST.md) has no κ variants. Its streams are created here in the first
+ * week that brings all nine of its configs, so every arm starts on the same day. Until then its
+ * emits are left out, and after that a config that did not arrive keeps its previous weights.
+ * Nothing about it can stop the original test: an emit with unsound weights is left out as well.
+ *
  * Append-only + idempotent: a stream that already has a row for `effective` is skipped.
  * Validates each weight map sums to ~1.00 and the stream id exists in portfolios.json.
  *
@@ -30,7 +35,9 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { KAPPAS, kappaTag, blendedWeightMap, priceMapFromSnapshot } from './lib/kappaExpand.mjs';
+import {
+  KAPPAS, SECOND_TEST_CONFIGS, SECOND_TEST_MAX_WEIGHT, blendedWeightMap, buildSecondTest, kappaTag, priceMapFromSnapshot,
+} from './lib/kappaExpand.mjs';
 
 const __dirname  = dirname(fileURLToPath(import.meta.url));
 const PORTFOLIOS = join(__dirname, '../data/portfolios.json');
@@ -41,7 +48,6 @@ if (!files.length) { console.error('Usage: node scripts/merge-rebalances.mjs <em
 if (!existsSync(PORTFOLIOS)) { console.error(`Missing ${PORTFOLIOS}`); process.exit(1); }
 
 const portfolios = JSON.parse(readFileSync(PORTFOLIOS, 'utf8'));
-const byId = new Map(portfolios.portfolios.map(p => [p.id, p]));
 
 // Lean snapshot → per-ticker priceHistory for the κ-blend drift (rVec). If unavailable,
 // κ>0 falls back to holding the prior (drift = 0) — still a valid, if less faithful, blend.
@@ -61,16 +67,40 @@ function priorRow(entry, effective) {
 let added = 0, skipped = 0, problems = 0;
 let latestEffective = portfolios.updated;
 
+let emits = [];
+for (const f of files) {
+  try { emits.push({ f, ...JSON.parse(readFileSync(f, 'utf8')) }); }
+  catch (e) { console.error(`  FAIL  ${f} — unreadable: ${e.message}`); problems++; }
+}
+
+// ── Second test: never stops the first, and starts once every arm is there ───
+const total = weights => Object.values(weights).reduce((s, w) => s + w, 0);
+const sound = weights => Math.abs(total(weights) - 1) <= 0.005 && Math.max(...Object.values(weights)) <= SECOND_TEST_MAX_WEIGHT + 0.0005;
+const secondTags = new Set(SECOND_TEST_CONFIGS.map(c => c.tag));
+const isSecond = emit => secondTags.has(emit.configTag);
+for (const { configTag } of emits.filter(e => isSecond(e) && !Object.values(e.streams ?? {}).every(sound))) {
+  console.warn(`  WARN  ${configTag} — weights break the ${SECOND_TEST_MAX_WEIGHT * 100}% limit or do not sum to 1. Left out this week.`);
+  emits = emits.filter(e => e.configTag !== configTag);
+}
+const arrived = emits.filter(isSecond);
+if (arrived.length && !portfolios.portfolios.some(p => p.signal)) {
+  if (new Set(arrived.map(e => e.configTag)).size === secondTags.size) {
+    const inception = arrived.map(e => e.effective).sort().at(-1);
+    portfolios.portfolios.push(...buildSecondTest(inception));
+    console.log(`  Second test starts: ${secondTags.size} configs, inception ${inception}.`);
+  } else {
+    console.warn(`  WARN  the second test needs all ${secondTags.size} configs to start and ${arrived.length} arrived. Trying again next week.`);
+    emits = emits.filter(e => !isSecond(e));
+  }
+}
+const byId = new Map(portfolios.portfolios.map(p => [p.id, p]));
+
 // Each of the 10 matrix jobs scrapes BI independently, so they CAN disagree — one job
 // hitting the BI fallback while nine read live is the realistic case. Collect every
 // reported rate and take the mode rather than trusting whichever file sorts first.
 const rfVotes = [];
 
-for (const f of files) {
-  let emit;
-  try { emit = JSON.parse(readFileSync(f, 'utf8')); }
-  catch (e) { console.error(`  FAIL  ${f} — unreadable: ${e.message}`); problems++; continue; }
-  const { effective, streams, riskFreeRate, riskFreeRateEffective } = emit;
+for (const { f, effective, streams, riskFreeRate, riskFreeRateEffective } of emits) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(effective || '')) { console.error(`  FAIL  ${f} — bad effective`); problems++; continue; }
   if (effective > latestEffective) latestEffective = effective;
   if (Number.isFinite(riskFreeRate)) rfVotes.push({ rate: riskFreeRate, eff: riskFreeRateEffective ?? null });
@@ -83,6 +113,7 @@ for (const f of files) {
     if (entry.rebalances.some(r => r.effective === effective)) { console.warn(`  SKIP  ${id} — ${effective} already present`); skipped++; continue; }
     entry.rebalances.push({ effective, weights });
     added++;
+    if (entry.signal) continue; // the second test runs at κ=0 only
 
     // ── κ-expansion: synthesize the κ>0 variant rows for this base@config ──
     for (const kappa of KAPPAS_POS) {

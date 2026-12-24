@@ -1,63 +1,53 @@
-const pct1   = v => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—');
-const signed  = v => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`;
+import { percent, points } from '../labels.js';
 
-/** Diverging bar: width ∝ |value|/max, green for gains / teal for risk, red for negatives. */
-function Bar({ value, max, posColor }) {
-  const w = max > 0 ? Math.min(100, (Math.abs(value) / max) * 100) : 0;
+/** A bar from a shared zero line: gains to the right, losses to the left. */
+function Bar({ value, low, high }) {
+  const at = v => ((v - low) / (high - low || 1)) * 100;
+  const from = Math.min(at(0), at(value)), to = Math.max(at(0), at(value));
   return (
-    <div style={{ height: 6, background: '#102438', borderRadius: 3, overflow: 'hidden' }}>
-      <div style={{ width: `${w}%`, height: '100%', background: value >= 0 ? posColor : '#F87171' }} />
+    <div style={{ position: 'relative', height: 10, minWidth: 120 }} aria-hidden="true">
+      <i style={{ position: 'absolute', left: `${at(0)}%`, top: -8, bottom: -8, width: 1, background: '#3b5474' }} />
+      <i style={{ position: 'absolute', left: `${from}%`, width: `max(1px, ${to - from}%)`, height: 10, borderRadius: 2, background: value < 0 ? '#eb6263' : '#338ced' }} />
     </div>
   );
 }
 
 /**
- * Per-stock return + risk attribution table for the selected portfolio.
- * @param {Array} rows  [{ ticker, avgWeight, returnContrib, returnShare, riskContrib }] (sorted desc by returnContrib)
+ * Per-stock return and risk contribution.
+ * @param {Array}  rows         from buildLiveAttribution, largest contribution first
+ * @param {number} costContrib  what trading costs took off (≤ 0)
  */
-export default function AttributionTable({ rows }) {
-  if (!rows?.length) return null;
-  const maxRet = Math.max(1e-9, ...rows.map(r => Math.abs(r.returnContrib)));
-  const maxRC  = Math.max(1e-9, ...rows.map(r => Math.abs(r.riskContrib)));
-
+export default function AttributionTable({ rows, costContrib = 0 }) {
+  const held = rows.filter(r => r.avgWeight > 0);
+  const values = [...held.map(r => r.returnContrib), costContrib, 0];
+  const low = Math.min(...values), high = Math.max(...values);
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-      <thead>
-        <tr>
-          <th style={{ ...th, textAlign: 'left' }}>Stock</th>
-          <th style={th}>Avg wt</th>
-          <th style={{ ...th, minWidth: 150 }}>Return contribution</th>
-          <th style={{ ...th, minWidth: 150 }}>Risk contribution</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(r => (
-          <tr key={r.ticker}>
-            <td style={{ ...td, textAlign: 'left', fontFamily: 'monospace', fontWeight: 700, color: '#E2E8F0' }}>{r.ticker}</td>
-            <td style={{ ...td, fontFamily: 'monospace', color: '#7DA8C7' }}>{pct1(r.avgWeight)}</td>
-            <td style={td}>
-              <div style={cellRow}>
-                <span style={{ fontFamily: 'monospace', width: 64, textAlign: 'right', color: r.returnContrib >= 0 ? '#34D399' : '#F87171' }}>
-                  {signed(r.returnContrib)}
-                </span>
-                <div style={{ flex: 1 }}><Bar value={r.returnContrib} max={maxRet} posColor="#10B981" /></div>
-              </div>
-            </td>
-            <td style={td}>
-              <div style={cellRow}>
-                <span style={{ fontFamily: 'monospace', width: 56, textAlign: 'right', color: r.riskContrib >= 0 ? '#7DA8C7' : '#F87171' }}>
-                  {pct1(r.riskContrib)}
-                </span>
-                <div style={{ flex: 1 }}><Bar value={r.riskContrib} max={maxRC} posColor="#7DA8C7" /></div>
-              </div>
-            </td>
+    <div className="wf-scroll">
+      <table className="wf-table">
+        <thead>
+          <tr>
+            <th scope="col">Stock</th><th scope="col">Average weight</th><th scope="col">Added, points</th>
+            <th scope="col" style={{ width: '40%' }} aria-label="Added, as a bar" /><th scope="col">Share of risk</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {held.map(r => (
+            <tr key={r.ticker}>
+              <th scope="row">{r.ticker}</th>
+              <td>{percent(r.avgWeight)}</td>
+              <td>{points(r.returnContrib)}</td>
+              <td><Bar value={r.returnContrib} low={low} high={high} /></td>
+              <td>{percent(r.riskContrib)}</td>
+            </tr>
+          ))}
+          {costContrib < 0 && (
+            <tr className="quiet">
+              <th scope="row">Trading costs</th><td>–</td><td>{points(costContrib)}</td>
+              <td><Bar value={costContrib} low={low} high={high} /></td><td>–</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
-
-const th      = { padding: '6px 8px', borderBottom: '1px solid #1E3A5F', fontSize: 11, fontWeight: 700, textAlign: 'right', color: '#7DA8C7' };
-const td      = { padding: '5px 8px', borderBottom: '1px solid #102438', textAlign: 'right' };
-const cellRow = { display: 'flex', alignItems: 'center', gap: 8 };

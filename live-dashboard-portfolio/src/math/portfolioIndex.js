@@ -10,8 +10,7 @@
  * have no bar and are not represented in the series).
  */
 
-import { alignPriceSeries } from './priceAlign.js';
-import { rebalanceCostByTicker, applyFrequencyToRebalances, trailingADV } from './transactionCosts.js';
+import { rebalanceCostVector, applyFrequencyToRebalances } from './transactionCosts.js';
 
 /**
  * Returns the weight set active on or before a given ISO date.
@@ -29,153 +28,152 @@ export function weightsAtDate(rebalances, barDate) {
   return active;
 }
 
-/**
- * Returns decimal log-returns from a price array (oldest → newest).
- * @param {number[]} prices
- * @returns {number[]}
- */
-function decimalLogReturns(prices) {
-  const rets = [];
-  for (let i = 1; i < prices.length; i++) {
-    if (prices[i] != null && prices[i - 1] != null && prices[i - 1] > 0) {
-      rets.push(Math.log(prices[i] / prices[i - 1]));
-    } else {
-      rets.push(0);
-    }
-  }
-  return rets;
-}
-
-/**
- * Builds a stitched indexed series (base 100 at first daily bar >= inception) for one portfolio.
- *
- * Frequency overlay (`opts.frequency`): the stored rebalances are weekly; monthly/
- * quarterly apply only the first rebalance in each month/quarter and hold it
- * (see applyFrequencyToRebalances). Between updates the held target is daily-
- * rebalanced-to-target (the original gross convention).
- *
- * Net-of-cost (`opts.net`): charges IDX turnover cost the day a new target takes
- * effect (plus the one-time inception deployment from cash, on the first return
- * bar — matching the backtester's period-0 convention). Cost uses the trailing-63
- * ADV from the snapshot's dollarVol[]; absent → flat per-side. Gross + weekly
- * (the defaults) reproduce the original series byte-for-byte.
- *
- * @param {{ id: string, rebalances: { effective: string, weights: Record<string,number> }[] }} portfolio
- * @param {Array<{ ticker: string, priceHistory: { dates: string[], adjClose: number[], dollarVol?: number[] } }>} assets
- * @param {{ dates: string[], adjClose: number[] }} benchmarkHistory - IHSG (built separately)
- * @param {string} inception - ISO date; series starts from first daily bar >= inception
- * @param {{ frequency?: 'weekly'|'monthly'|'quarterly', net?: boolean }} [opts]
- * @returns {{ date: string, value: number, rp: number }[]} — indexed to 100 at inception
- */
-export function buildTrackerSeries(portfolio, assets, benchmarkHistory, inception, opts = {}) {
-  const { frequency = 'weekly', net = false } = opts;
-
+/** Rebalance rows in date order, thinned to the requested cadence. */
+export function scheduleOf(portfolio, frequency = 'weekly') {
   const sorted = [...(portfolio.rebalances ?? [])].sort((a, b) =>
     a.effective < b.effective ? -1 : 1,
   );
-  const rebalances = applyFrequencyToRebalances(sorted, frequency);
+  return applyFrequencyToRebalances(sorted, frequency);
+}
 
-  // Collect all tickers referenced across the (frequency-filtered) rebalances
-  const usedTickers = new Set(rebalances.flatMap(r => Object.keys(r.weights ?? {})));
-  const relevantAssets = assets.filter(a => usedTickers.has(a.ticker));
-  if (!relevantAssets.length) return [];
-
-  // Align all asset prices (no IHSG needed here — built separately)
-  const series = relevantAssets.map(a => ({ id: a.ticker, history: a.priceHistory }));
-  const aligned = alignPriceSeries(series).filter(row => row.date >= inception);
-  if (aligned.length < 2) return [];
-
-  // ADV per ticker as of a date, for the net cost model (computed lazily, net only).
-  const advAt = (date) =>
-    Object.fromEntries(relevantAssets.map(a => [a.ticker, trailingADV(a.priceHistory, date)]));
-
-  const result = [];
-  let idx = 100;
-  let prevActive = null; // weightsAtDate returns a stable reference per period ⇒ ref-inequality = new rebalance
-
-  for (let t = 0; t < aligned.length; t++) {
-    const row = aligned[t];
-    const w = weightsAtDate(rebalances, row.date);
-
-    if (t === 0) {
-      result.push({ date: row.date, value: 100, rp: 0 });
-      prevActive = w;
-      continue;
-    }
-
-    const prevRow = aligned[t - 1];
-    let rp = 0;
-    for (const a of relevantAssets) {
-      const px0 = prevRow[a.ticker];
-      const px1 = row[a.ticker];
-      if (px0 > 0 && px1 != null) rp += (w[a.ticker] ?? 0) * Math.log(px1 / px0);
-    }
-
-    // Net: turnover cost on deployment (first return bar) + whenever a new target takes effect.
-    let costMult = 1;
-    if (net) {
-      let cost = 0;
-      const adv = advAt(row.date);
-      if (t === 1) cost += rebalanceCostByTicker(prevActive, {}, adv);   // cash → first target
-      if (w !== prevActive) cost += rebalanceCostByTicker(w, prevActive, adv);
-      costMult = 1 - cost;
-    }
-
-    idx *= Math.exp(rp) * costMult;
-    result.push({ date: row.date, value: +idx.toFixed(4), rp: rp + Math.log(costMult) });
-    prevActive = w;
-  }
-
-  return result;
+/** Index of the rebalance in force on a bar (0 before the first one, as in weightsAtDate). */
+function activeIndex(rebalances, barDate) {
+  let i = 0;
+  while (i + 1 < rebalances.length && rebalances[i + 1].effective <= barDate) i++;
+  return i;
 }
 
 /**
- * Builds the IHSG indexed series (base 100 at first daily bar >= inception).
- * @param {{ dates: string[], adjClose: number[] }} benchmarkHistory
- * @param {string} inception
- * @returns {{ date: string, value: number }[]}
+ * @typedef {object} ScoringOptions
+ * @property {'weekly'|'monthly'|'quarterly'} [frequency]  the stored rebalances are weekly;
+ *   monthly/quarterly apply only the first one in each period and hold it
+ * @property {boolean} [net]  charge IDX turnover cost when a target changes, plus the one-time
+ *   deployment from cash at inception (trailing-63 ADV from dollarVol[]; absent → flat per side)
+ * @property {'prior'|'next'} [fill]
+ *   'prior' — the documented forward-test protocol. Weights dated Sunday earn Monday's whole
+ *             bar, i.e. they fill at Friday's close, and the target is held daily.
+ *   'next'  — the strict version, which someone could really have traded. Orders fill at the
+ *             close of the first bar on or after the effective date, holdings then drift with
+ *             prices, and cost is charged on the drifted → target trade.
  */
-export function buildIHSGSeries(benchmarkHistory, inception) {
-  const dates = benchmarkHistory?.dates ?? [];
-  const prices = benchmarkHistory?.adjClose ?? [];
-
-  const rows = [];
-  for (let i = 0; i < dates.length; i++) {
-    if (dates[i] >= inception && prices[i] != null) rows.push({ date: dates[i], price: prices[i] });
-  }
-  if (rows.length < 2) return [];
-
-  const base = rows[0].price;
-  return rows.map((r, i) => ({
-    date:  r.date,
-    value: +(r.price / base * 100).toFixed(4),
-    rp:    i === 0 ? 0 : Math.log(r.price / rows[i - 1].price),
-  }));
-}
 
 /**
- * Merges per-portfolio indexed series into Recharts row format.
- * Dates are the IHSG dates; portfolio values interpolate/null if no data.
+ * Walks one stream bar by bar, reporting what it held, earned and paid. The index series
+ * and the attribution are both read off this one walk, so they cannot disagree.
  *
- * @param {{ id: string, series: { date: string, value: number }[] }[]} allSeries
- * @returns {Array<{ date: string, [id: string]: number|null }>}
+ * The return on a bar is the weighted sum of SIMPLE stock returns, which is what a basket
+ * earns. (Until 2026-12 this summed weighted LOG returns, always the smaller number, and
+ * understated the streams by about 2 points a half-year; see the scoring log in
+ * FORWARD-TEST.md.)
+ *
+ * @param {{ rebalances: { effective: string, weights: Record<string,number> }[], inception?: string }} portfolio
+ *        `inception` on the stream overrides the shared one (streams that joined later)
+ * @param {import('./returnsPanel.js').ReturnsPanel} panel
+ * @param {string} inception  ISO date; the walk starts on the first bar on or after it
+ * @param {ScoringOptions} opts
+ * @param {(bar: { t: number, held: Float64Array, gross: number, cost: number }) => void} onBar
+ * @returns {number}  the base bar's index in panel.dates, or -1 when there is nothing to score
  */
-export function mergeChartRows(allSeries) {
-  // Build union of all dates
-  const dateSet = new Set();
-  for (const s of allSeries) s.series.forEach(r => dateSet.add(r.date));
-  const dates = [...dateSet].sort();
+export function walkStream(portfolio, panel, inception, opts, onBar) {
+  const { frequency = 'weekly', net = false, fill = 'prior' } = opts ?? {};
+  const rebalances = scheduleOf(portfolio, frequency);
+  const start = portfolio.inception ?? inception;
+  const t0 = panel ? panel.dates.findIndex(d => d >= start) : -1;
+  if (!rebalances.length || t0 < 0 || panel.dates.length - t0 < 2) return -1;
 
-  // Index each series by date for O(1) lookup
-  const maps = allSeries.map(s => {
-    const m = new Map(s.series.map(r => [r.date, r.value]));
-    return { id: s.id, m };
+  const { dates, rets, toVector, advAt } = panel;
+  const n = panel.tickers.length;
+  const cash = new Float64Array(n);
+  const costOf = (to, from, bar) => (net ? rebalanceCostVector(to, from, advAt(bar)) : 0);
+
+  // Under the protocol the first target is already in place on the base bar and its
+  // deployment cost lands on the first return bar, like the backtester's period 0.
+  const strict = fill === 'next';
+  let active = strict ? -1 : activeIndex(rebalances, dates[t0]);
+  let held = strict ? cash : toVector(rebalances[active].weights);
+
+  for (let t = t0 + 1; t < dates.length; t++) {
+    const tradeBar = strict ? t - 1 : t;
+    let cost = !strict && t === t0 + 1 ? costOf(held, cash, tradeBar) : 0;
+
+    const next = activeIndex(rebalances, dates[tradeBar]);
+    if (next !== active) {
+      const target = toVector(rebalances[next].weights);
+      cost += costOf(target, held, tradeBar);
+      held = target;
+      active = next;
+    }
+
+    const r = rets[t];
+    let gross = 0;
+    for (let k = 0; k < n; k++) gross += held[k] * r[k];
+    onBar({ t, held, gross, cost });
+
+    if (strict) {
+      const drifted = new Float64Array(n);
+      for (let k = 0; k < n; k++) drifted[k] = held[k] * (1 + r[k]) / (1 + gross);
+      held = drifted;
+    }
+  }
+  return t0;
+}
+
+/**
+ * Stitched index series (base 100 on the first bar >= inception) for one portfolio.
+ *
+ * @param {object} portfolio  see walkStream
+ * @param {import('./returnsPanel.js').ReturnsPanel} panel
+ * @param {string} inception
+ * @param {ScoringOptions} [opts]
+ * @returns {{ date: string, value: number, rp: number }[]}  `rp` is the bar's log return,
+ *          net of cost when `net`
+ */
+export function buildTrackerSeries(portfolio, panel, inception, opts = {}) {
+  const series = [];
+  let level = 100;
+  const t0 = walkStream(portfolio, panel, inception, opts, ({ t, gross, cost }) => {
+    const growth = (1 + gross) * (1 - cost);
+    level *= growth;
+    series.push({ date: panel.dates[t], value: +level.toFixed(4), rp: Math.log(growth) });
   });
+  return t0 < 0 ? [] : [{ date: panel.dates[t0], value: 100, rp: 0 }, ...series];
+}
 
-  return dates.map(date => {
-    const row = { date };
-    for (const { id, m } of maps) row[id] = m.get(date) ?? null;
-    return row;
+/**
+ * A no-skill benchmark on the same universe: every name at 1/n, on the same rebalance
+ * dates as the stream it is compared with, so both are scored under one set of rules.
+ * What a stream earns above this is stock weighting; what this earns above IHSG is
+ * nothing more than the choice of universe.
+ *
+ * @param {string[]} tickers
+ * @param {{ rebalances: { effective: string }[], inception?: string }} like  stream whose dates to copy
+ */
+export function equalWeightStream(tickers, like) {
+  const weights = Object.fromEntries(tickers.map(t => [t, 1 / tickers.length]));
+  return {
+    id: 'EW',
+    label: 'Equal weight',
+    ...(like.inception ? { inception: like.inception } : {}),
+    rebalances: (like.rebalances ?? []).map(r => ({ effective: r.effective, weights })),
+  };
+}
+
+/**
+ * The IHSG index series (base 100 on the first bar >= inception), on the panel's trading days.
+ * ^JKSE is a PRICE index: it leaves out dividends, which the streams' adjusted closes include.
+ *
+ * @param {import('./returnsPanel.js').ReturnsPanel} panel
+ * @param {string} inception
+ * @returns {{ date: string, value: number, rp: number }[]}
+ */
+export function buildIHSGSeries(panel, inception) {
+  const t0 = panel ? panel.dates.findIndex(d => d >= inception) : -1;
+  if (t0 < 0 || panel.dates.length - t0 < 2) return [];
+  let level = 100;
+  return panel.dates.slice(t0).map((date, i) => {
+    const growth = i === 0 ? 1 : 1 + panel.index[t0 + i];
+    level *= growth;
+    return { date, value: +level.toFixed(4), rp: Math.log(growth) };
   });
 }
 
@@ -190,28 +188,6 @@ export function sinceInceptionReturn(series) {
   const last = series[series.length - 1].value;
   if (!first) return null;
   return last / first - 1;
-}
-
-/**
- * Latest effective date across all rebalances.
- * @param {{ effective: string, weights: Record<string,number> }[]} rebalances
- * @returns {string|null}
- */
-export function latestRebalanceDate(rebalances) {
-  if (!rebalances?.length) return null;
-  return [...rebalances].sort((a, b) => (a.effective < b.effective ? 1 : -1))[0].effective;
-}
-
-/**
- * Returns the latest weight set for a portfolio.
- * @param {{ rebalances: { effective: string, weights: Record<string,number> }[] }} portfolio
- * @returns {Record<string,number>}
- */
-export function latestWeights(portfolio) {
-  const sorted = [...(portfolio.rebalances ?? [])].sort((a, b) =>
-    a.effective < b.effective ? 1 : -1,
-  );
-  return sorted[0]?.weights ?? {};
 }
 
 // ── Forward-test metric helpers ────────────────────────────────────────────────
@@ -337,7 +313,7 @@ export function perPeriodRiskFree(dates, archive, fallbackAnnual, dpy = 252) {
  * `dailyLogReturns` are converted to SIMPLE returns first: subtracting a simple rf from
  * a log return mixes conventions and shifts the mean by ≈σ²/2.
  *
- * @param {number[]} dailyLogReturns  the `rp` series (weighted log returns)
+ * @param {number[]} dailyLogReturns  the `rp` series (the portfolio's own log returns)
  * @param {number|number[]} rfPeriod  PER-PERIOD rate — scalar, or one per return (see
  *                                    perPeriodRiskFree). An array shorter than the return
  *                                    series holds its last value.
@@ -379,4 +355,32 @@ export function calcTrackingError(portfolioLogReturns, benchmarkLogReturns, dpy 
 export function calcInfoRatio(annualizedExcessReturn, trackingError) {
   if (annualizedExcessReturn == null || !trackingError || !isFinite(trackingError)) return null;
   return annualizedExcessReturn / trackingError;
+}
+
+/**
+ * Every figure in the metrics table for one series, on one definition.
+ *
+ * @param {{ date: string, value: number, rp: number }[]} series
+ * @param {{ date: string, value: number, rp: number }[]|null} benchmark  same dates as `series`;
+ *        null for the benchmark's own row (no tracking error or information ratio)
+ * @param {{ effective: string, rate: number }[]|null} rfArchive
+ * @param {number} rfFallback  annual rate used when the archive is absent
+ */
+export function seriesMetrics(series, benchmark, rfArchive, rfFallback) {
+  const rets = extractDailyReturns(series);
+  const annReturn = calcAnnualizedReturn(series);
+  const rf = perPeriodRiskFree(series.slice(1).map(r => r.date), rfArchive, rfFallback);
+  const trackingError = benchmark ? calcTrackingError(rets, extractDailyReturns(benchmark)) : null;
+  const benchReturn = benchmark ? calcAnnualizedReturn(benchmark) : null;
+  return {
+    totalReturn: sinceInceptionReturn(series),
+    annReturn,
+    annVol: calcAnnualizedVol(rets),
+    sharpe: calcSharpe(rets, rf),
+    maxDrawdown: calcMaxDrawdown(series),
+    trackingError,
+    infoRatio: annReturn != null && benchReturn != null
+      ? calcInfoRatio(annReturn - benchReturn, trackingError)
+      : null,
+  };
 }
