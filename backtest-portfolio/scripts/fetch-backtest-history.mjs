@@ -20,6 +20,7 @@ import YahooFinance from 'yahoo-finance2'; // v3 — capitalised class import
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { repairPrints } from '../../portfolio-app/src/math/pricePrints.js';
 import { UNIVERSE_JK, tierAtMost, toJK } from '../../portfolio-app/data/universe.js';
 import { BI_RATE_FALLBACK, BI_RATE_MIN, BI_RATE_MAX } from '../../portfolio-app/data/bi-rate.js';
 
@@ -56,8 +57,14 @@ const OUT_PATH = (() => {
 
 const BENCHMARK_TICKER = '^JKSE';
 
-/** Pull history from here; Yahoo returns from each name's actual listing onward. */
-const HISTORY_START = '2011-01-01';
+/**
+ * Pull history from here; Yahoo returns from each name's actual listing onward.
+ *
+ * KEEP THIS A MONDAY. Yahoo starts every weekly bar on this date's weekday, except for names
+ * listed after it, whose bars start on Monday. From Saturday 2011-01-01, 19 of the 25 forward-test
+ * names came back with bars that close a week later than the other six they are correlated with.
+ */
+const HISTORY_START = '2011-01-03';
 
 /** The shared BI-Rate archive, owned by portfolio-app/data/refresh-bi-rate.js. */
 const BI_RATE_ARCHIVE = join(__dirname, '../../portfolio-app/data/bi-rate.json');
@@ -174,7 +181,8 @@ function serialize(history, isoEnd, { withDollarVol = false } = {}) {
       dollarVol.push(Math.round((px ?? 0) * (row.volume ?? 0)));
     }
   }
-  return withDollarVol ? { dates, adjClose, dollarVol } : { dates, adjClose };
+  const prices = { dates, adjClose: repairPrints(adjClose) };
+  return withDollarVol ? { ...prices, dollarVol } : prices;
 }
 
 /**
@@ -220,7 +228,8 @@ async function main() {
       const have = (prior.tickers ?? []).map(t => t.ticker).sort();
       const added = want.filter(t => !have.includes(t));
       const removed = have.filter(t => !want.includes(t));
-      const datesCurrent = prior.dailyEnd >= dailyEnd && prior.weeklyEnd >= weeklyEnd;
+      const datesCurrent = prior.dailyEnd >= dailyEnd && prior.weeklyEnd >= weeklyEnd
+        && prior.historyStart === HISTORY_START; // an older file has mismatched weeks
 
       if (datesCurrent && !added.length && !removed.length && have.length) {
         console.log(`  ✅ up to date — ${have.length} tickers through ${prior.dailyEnd} (last completed session). Skipping fetch.`);
@@ -267,6 +276,7 @@ async function main() {
 
   const payload = {
     generated: new Date().toISOString(),
+    historyStart: HISTORY_START,
     riskFreeRate: riskFree.current,       // scalar, back-compat + the UI stat
     riskFreeRateSeries: riskFree.history, // dated decisions; null ⇒ engine uses the scalar
     weeklyEnd,

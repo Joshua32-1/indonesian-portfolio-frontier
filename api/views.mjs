@@ -23,16 +23,18 @@
  * filtered archive would misreport what the caller is actually holding.
  *
  * ── The clip is deliberately conservative ────────────────────────────────────
- * One row BEFORE `from` is retained per ticker. An as-of lookup returns the newest row
- * <= t, so a walk beginning exactly at `from` still resolves to a real (possibly older)
- * target instead of falling off the start of the array and silently reverting to the
- * caller's fallback estimator.
+ * Rows BEFORE `from` are retained per ticker: the newest one, so that a walk beginning
+ * exactly at `from` still resolves to a real (possibly older) target instead of falling off
+ * the start of the array, and the 26 before it, which the lookup's quality gate reads. With
+ * only the one, the gate had too little history to judge and let through targets that the
+ * full archive rejects.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import { readFile } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { DEFAULT_STABILITY } from '../portfolio-app/data/analyst-views.js';
 import { sendJson, withErrorHandling, queryParam } from './_lib/http.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -69,11 +71,11 @@ function idxAtOrBefore(dates, cut) {
   return ans;
 }
 
-/** Clip one ticker's parallel target arrays to `from`, keeping one row before it. */
-function clipTargets(t, from) {
+/** Clip one ticker's parallel target arrays to `from`, keeping what a lookup on that day reads. */
+export function clipTargets(t, from) {
   if (!from || !t?.dates?.length) return t;
   const i = idxAtOrBefore(t.dates, from);
-  const start = Math.max(0, i);          // i < 0 ⇒ nothing precedes `from`; keep everything
+  const start = Math.max(0, i - DEFAULT_STABILITY.window); // i < 0 ⇒ nothing precedes `from`; keep everything
   if (start === 0) return t;
   return {
     dates: t.dates.slice(start),

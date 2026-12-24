@@ -5,7 +5,12 @@
  * forward-test tickers and IHSG from Yahoo Finance and writes a lean snapshot to
  * data/live-market-snapshot.json. dollarVol (raw close × volume, IDR) feeds the
  * dashboard's forward liquidity-aware net-of-cost model (trailing-63 ADV), the
- * same field+semantics the backtester's history carries.
+ * same field+semantics the backtester's history carries. `close` leaves dividends
+ * out, as IHSG does, so the page can say how much of a lead they explain.
+ *
+ * All or nothing: if any series cannot be fetched, nothing is written and the job
+ * fails. The page prices a missing stock as idle cash, so a file without one would
+ * change every published return.
  *
  * Run: node scripts/fetch-daily-snapshot.mjs
  *       (or: npm run fetch-snapshot inside live-dashboard-portfolio/)
@@ -92,18 +97,29 @@ function readInception() {
   }
 }
 
+const TRIES = 3;
+
 /**
  * Fetches daily chart quotes for one ticker via chart() and returns only
- * bars where adjclose is non-null.
+ * bars where adjclose is non-null. Throws when no try brings any.
  *
  * @param {string} ticker
  * @param {string} period1 — YYYY-MM-DD
  * @param {string} period2 — YYYY-MM-DD
- * @returns {Promise<{ date: string, adjClose: number, dollarVol: number }[]>}
+ * @returns {Promise<{ date: string, adjClose: number, close: number, dollarVol: number }[]>}
  */
 async function fetchDailyBars(ticker, period1, period2) {
-  const result = await yahooFinance.chart(ticker, { period1, period2, interval: '1d' });
-  const quotes = result.quotes ?? [];
+  let quotes = [];
+  for (let attempt = 1; !quotes.length; attempt++) {
+    try {
+      quotes = (await yahooFinance.chart(ticker, { period1, period2, interval: '1d' })).quotes ?? [];
+      if (!quotes.length) throw new Error('no prices came back');
+    } catch (err) {
+      if (attempt === TRIES) throw err;
+      process.stdout.write(`${err.message}, trying again … `);
+      await new Promise(done => setTimeout(done, attempt * 5000));
+    }
+  }
   quotes.sort((a, b) => new Date(a.date) - new Date(b.date));
 
   return quotes
@@ -114,20 +130,22 @@ async function fetchDailyBars(ticker, period1, period2) {
       return {
         date:      new Date(q.date).toISOString().slice(0, 10),
         adjClose:  +(q.adjclose ?? q.close).toFixed(4),
+        close:     +rawClose.toFixed(4),
         dollarVol: Math.round((rawClose ?? 0) * volume), // IDR traded value; 0 when volume missing
       };
     });
 }
 
 /**
- * Serialises a bars array into { interval, dates, adjClose, dollarVol } for the snapshot.
- * dollarVol is aligned 1:1 with dates/adjClose and used for trailing-ADV net-cost estimation.
+ * Serialises a bars array into { interval, dates, adjClose, close, dollarVol } for the snapshot,
+ * all aligned 1:1. dollarVol is used for trailing-ADV net-cost estimation.
  */
 function serializeBars(bars) {
   return {
     interval:  '1d',
     dates:     bars.map(b => b.date),
     adjClose:  bars.map(b => b.adjClose),
+    close:     bars.map(b => b.close),
     dollarVol: bars.map(b => b.dollarVol),
   };
 }
@@ -144,6 +162,7 @@ async function buildSnapshot() {
   console.log(`\nIDX Daily Snapshot  ${period1} → ${period2}\n`);
 
   const assets = [];
+  const missing = [];
 
   for (const ticker of TICKERS) {
     try {
@@ -158,6 +177,7 @@ async function buildSnapshot() {
       });
     } catch (err) {
       console.error(`  ✗ ${ticker} failed: ${err.message}`);
+      missing.push(ticker);
     }
   }
 
@@ -176,6 +196,11 @@ async function buildSnapshot() {
     };
   } catch (err) {
     console.error(`  ✗ IHSG failed: ${err.message}`);
+    missing.push('IHSG');
+  }
+
+  if (missing.length) {
+    throw new Error(`no prices for ${missing.join(', ')}. The previous snapshot stays in place.`);
   }
 
   // ── Compute last common settled date across all series ─────────────────────

@@ -22,6 +22,7 @@ import {
   UNIVERSE_TIERS, tierOf, tierAtMost, toBare,
 } from '../data/universe.js';
 import { ttmYieldAsOf, makeYieldLookup, shiftISO, DEFAULT_WINDOW_DAYS } from '../data/dividends.js';
+import { clipTargets } from '../../api/views.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const archivePath = join(__dirname, '..', 'data', 'analyst-views.json');
@@ -315,6 +316,25 @@ if (!existsSync(archivePath)) {
   ok('coverageOver counts cells correctly', cov.cells === 5 * grid.length);
   ok('coverage is a fraction in [0,1]', cov.coverage >= 0 && cov.coverage <= 1);
   ok('coverage matches the covered count', Math.abs(cov.coverage - cov.covered / cov.cells) < 1e-12);
+
+  section('/api/views: a clipped archive answers as the full one does');
+  {
+    // The workbench asks for targets from a year before its walk. The quality gate reads 26
+    // prints back, so a clip that keeps fewer lets through targets the full archive rejects.
+    const from = '2015-08-19';
+    const clipped = makeViewLookup({ ...A, tickers: Object.fromEntries(
+      tickers.map(tk => [tk, { ...A.tickers[tk], targets: clipTargets(A.tickers[tk].targets, from) }]),
+    ) });
+    const differ = [];
+    let probes = 0;
+    for (const tk of tickers) {
+      for (let day = from; day <= A.coverage.end; day = shiftISO(day, 7)) {
+        probes++;
+        if (JSON.stringify(look(tk, day)) !== JSON.stringify(clipped(tk, day))) differ.push(`${tk} ${day}`);
+      }
+    }
+    ok(`identical lookups on ${probes} ticker-weeks`, differ.length === 0, `${differ.length} differ: ${differ.slice(0, 5).join(', ')}`);
+  }
 
   section('sanity: Q is a plausible total return');
   // Tier-aware on purpose. An implausible Q on a name you might actually trade is a data

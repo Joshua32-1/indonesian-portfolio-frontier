@@ -60,8 +60,19 @@ const QUOTE_SUMMARY_MODULES = [
   'summaryProfile',
 ];
 
-/** Full history window for weekly price chart + correlation date picker. */
-const FULL_HISTORY = { start: '2011-01-01', interval: '1wk' };
+/**
+ * Full history window for the weekly price chart, the correlation date picker and Σ.
+ *
+ * Yahoo starts every weekly bar on the start date's weekday, except for names listed after it,
+ * whose bars start on Monday. So the start has to be a Monday: from Saturday 2011-01-01, most
+ * bars close a week later than the ones they are correlated with.
+ *
+ * The 300 streams that began on 2026-06-30 were built from that Saturday and stay on it, because
+ * FORWARD-TEST.md rules out changing a model during its test. Streams added later pass
+ * --monday-weeks. The effect is measured in FORWARD-TEST.md, "Known fault: mismatched weeks".
+ */
+const SATURDAY_WEEKS = FORWARD_TEST_MODE && !process.argv.includes('--monday-weeks');
+const FULL_HISTORY = { start: SATURDAY_WEEKS ? '2011-01-01' : '2011-01-03', interval: '1wk' };
 
 /** Jakarta Composite Index (IHSG) — benchmark overlay on correlation chart. */
 const BENCHMARK_TICKER = '^JKSE';
