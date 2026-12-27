@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import '../../live-dashboard-portfolio/src/tracker.css';
 import './backtest.css';
 import BacktestSetup from './components/BacktestSetup.jsx';
 import Result from './components/Result.jsx';
+import Evidence from './components/Evidence.jsx';
 import GrowthPanel from './components/GrowthPanel.jsx';
 import Hindsight from './components/Hindsight.jsx';
 import CompareTable, { compareRows } from './components/CompareTable.jsx';
@@ -10,8 +11,9 @@ import StrategyTable from './components/StrategyTable.jsx';
 import Book from './components/Book.jsx';
 import Limits from './components/Limits.jsx';
 import ReferencePanel from './components/ReferencePanel.jsx';
+import { testLead } from './evidence.js';
 import { useRunner } from './runner.js';
-import { DEFAULTS, LONG_HISTORY, OTHER_STARTS, jobFor, normalise, strategyOf } from './settings.js';
+import { DEFAULTS, LONG_HISTORY, jobFor, normalise, resultKey, strategyOf, testRows } from './settings.js';
 import { day, percent } from '../../live-dashboard-portfolio/src/labels.js';
 
 /** The three files this app is served with when it runs on its own. */
@@ -75,14 +77,33 @@ export default function App({ history, dataVersion, views }) {
   );
 }
 
-function longHistory({ tickers }) {
-  const old = tickers.filter(t => t.listing <= LONG_HISTORY);
+/**
+ * The stocks to open on: all of the site's list, which the reader can edit. On its own this app gets
+ * the longer research list, and leaves out those too new to have traded for a year by the start.
+ */
+function openingStocks({ tickers }, standalone) {
+  const old = standalone ? tickers.filter(t => t.listing <= LONG_HISTORY) : tickers;
   return (old.length >= 2 ? old : tickers).map(t => t.ticker);
+}
+
+/** testRows() with how many start weeks are in, their runs and, once all are, the test (null if there is nothing to test). */
+function useTests(rows, results, failures, side) {
+  const tests = useRef(new Map()); // the bootstrap takes a moment, so each row is tested once
+  return rows.map(row => {
+    const keys = row.jobs.map(job => job.key);
+    const runs = keys.map(key => results.get(key)).filter(r => r?.ok);
+    const done = keys.filter(key => results.has(key) || failures.has(key)).length;
+    const id = `${row.strategy} ${side} ${keys[0]}`;
+    if (done === keys.length && !tests.current.has(id)) {
+      tests.current.set(id, runs.length ? testLead(runs, resultKey(row.strategy), side) : null);
+    }
+    return { ...row, runs, done, test: tests.current.get(id) };
+  });
 }
 
 function Explorer({ history, views, setup, onSetup, standalone }) {
   const [{ results, failures, active, progress, waiting }, runner] = useRunner(history, views);
-  const [stocks, setStocks] = useState(() => longHistory(history));
+  const [stocks, setStocks] = useState(() => openingStocks(history, standalone));
   const [axis, setAxis] = useState('signal');
   const [stopped, setStopped] = useState(null); // the run the reader stopped
   const [asked, setAsked] = useState(null);     // the slow comparison the reader asked for
@@ -90,23 +111,23 @@ function Explorer({ history, views, setup, onSetup, standalone }) {
   const now = useMemo(() => normalise(setup, Boolean(views)), [setup, views]);
   const enough = stocks.length >= 2;
   const main = useMemo(() => jobFor(now, stocks), [now, stocks]);
-  const starts = useMemo(
-    () => OTHER_STARTS[now.frequency].map(shift => jobFor(now, stocks, { shift, brief: true })),
-    [now, stocks],
-  );
+  const testing = useMemo(() => testRows(now, stocks, Boolean(views)), [now, stocks, views]);
   const rows = useMemo(() => compareRows(now, stocks, axis, Boolean(views)), [now, stocks, axis, views]);
 
-  // The other start weeks and the comparison follow by themselves when they are quick. Tail-aware
-  // and weekly walks take minutes, so those wait to be asked for.
+  // The tests and the comparison follow by themselves when they are quick, the chosen setup's test
+  // first. Tail-aware and weekly walks take minutes, so those wait to be asked for.
   const comparison = `${main.key} ${axis}`;
   const slow = Boolean(strategyOf(now.strategy).lambda) || now.frequency === 'weekly';
   const extras = !slow || asked === comparison;
+  const askForRest = slow && asked !== comparison ? () => { setStopped(null); setAsked(comparison); } : null;
   useEffect(() => {
-    const wanted = !enough || stopped === main.key ? []
-      : [main, ...(extras ? [...starts, ...rows.flatMap(row => row.cells.flatMap(cell => cell?.job ?? []))] : [])];
+    const others = [...[...testing].sort((a, b) => b.chosen - a.chosen).flatMap(row => row.jobs),
+      ...rows.flatMap(row => row.cells.flatMap(cell => cell?.job ?? []))];
+    const wanted = !enough || stopped === main.key ? [] : [main, ...(extras ? others : [])];
     const wait = setTimeout(() => runner.want(wanted), 200); // several clicks in a row are one change
     return () => clearTimeout(wait);
-  }, [runner, main, starts, rows, extras, enough, stopped]);
+  }, [runner, main, testing, rows, extras, enough, stopped]);
+  const tests = useTests(testing, results, failures, now.net ? 'net' : 'gross');
 
   // Until the new run is in, the page keeps showing the last one, dimmed.
   const fresh = results.get(main.key);
@@ -116,6 +137,8 @@ function Explorer({ history, views, setup, onSetup, standalone }) {
   const stale = view && view.run !== main.key;
   const problem = !enough ? 'Pick at least two stocks.'
     : failures.get(main.key) ?? (fresh && !fresh.ok ? fresh.warnings.join(' ') : null);
+
+  const testsRun = extras && !problem && stopped !== main.key;
 
   const change = patch => { setStopped(null); onSetup({ ...setup, ...patch }); };
   const pick = next => { setStopped(null); setStocks(next); };
@@ -158,12 +181,13 @@ function Explorer({ history, views, setup, onSetup, standalone }) {
       )}
       {view && (
         <div className={stale ? 'bt-stale' : undefined} aria-busy={Boolean(stale)}>
-          <Result result={view.result} setup={view.setup} checks={extras && !problem ? starts.length : 0}
-            starts={stale ? [] : starts.map(job => results.get(job.key)).filter(r => r?.ok)} />
+          <Result result={view.result} setup={view.setup} checking={testsRun}
+            tested={stale ? null : tests.find(row => row.chosen)} />
+          <Evidence rows={tests} setup={now} running={testsRun} onRun={problem ? null : askForRest} />
           <GrowthPanel result={view.result} setup={view.setup} />
           <Hindsight signal={now.signal} />
           <CompareTable rows={rows} setup={now} axis={axis} onAxis={setAxis} results={results}
-            onPick={change} onRun={slow && asked !== comparison ? () => { setStopped(null); setAsked(comparison); } : null} />
+            onPick={change} onRun={askForRest} />
           <StrategyTable result={view.result} setup={view.setup} onPick={strategy => change({ strategy })} />
           <Book result={view.result} setup={view.setup} />
           <Limits result={view.result} views={views} stocks={stocks} />

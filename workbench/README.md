@@ -47,13 +47,12 @@ The Universe page edits the ticker list the optimizer and the backtest run on. T
 its own. Edits are **local to the browser**
 (`localStorage`) and never touch the repo.
 
-The default comes from `UNIVERSE_JK` in
-[`portfolio-app/data/universe.js`](../portfolio-app/data/universe.js) — the **research**
-list, which that file says to "edit freely". The workbench never reads or writes
-`FORWARD_TEST_UNIVERSE_JK`, the pinned list the live forward test and the weekly rebalance
-run on: changing the opportunity set mid-flight would confound all 300 tracked streams at
-once. To change either canonical list, use the
-[`add-ticker`](../.claude/skills/add-ticker/SKILL.md) skill.
+The default is `FORWARD_TEST_UNIVERSE_JK` in
+[`portfolio-app/data/universe.js`](../portfolio-app/data/universe.js), the live test's 25
+stocks, so the Optimizer and Backtest pages are about the portfolio on the opening page. The
+workbench only reads that list. Changing it would confound all 300 tracked streams at once, so
+see the [`add-ticker`](../.claude/skills/add-ticker/SKILL.md) skill first. Only an edited list is
+saved, so a visitor who never edits always gets the current default.
 
 Adding a name calls `/api/resolve` to validate it, then `/api/ticker` for its history.
 Payloads are memoised per symbol, so **removing a ticker costs zero requests and adding

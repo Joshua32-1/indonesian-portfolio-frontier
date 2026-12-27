@@ -38,8 +38,8 @@ self.onmessage = ({ data: message }) => {
   };
   try {
     const result = runLiveStrategy(data, stocks, { ...options, views, onProgress, riskCache: cacheFor(stocks) });
-    const { ok, metrics, warnings } = result;
-    self.postMessage({ key, type: 'result', result: brief ? { ok, metrics, warnings } : result });
+    const { attribution, ...rest } = result;
+    self.postMessage({ key, type: 'result', result: brief ? rest : result });
   } catch (error) {
     self.postMessage({ key, type: 'error', message: error?.message ?? String(error) });
   }

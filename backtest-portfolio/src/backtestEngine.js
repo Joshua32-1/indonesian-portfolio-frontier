@@ -674,7 +674,8 @@ export function runBacktest(data, includedTickers, opts = {}) {
 // Heavy (optimizes per step × per κ); intended for the Node precompute script that
 // caches results to public/backtest-results.json, not live universe-toggle recompute.
 
-const FREQUENCIES = {
+/** `step` is how many weeks a portfolio is held, and so how many different weeks a walk can start in. */
+export const FREQUENCIES = {
   weekly: { step: 1, periodsPerYear: 52, label: 'Weekly' },
   monthly: { step: 4, periodsPerYear: 13, label: 'Monthly (4-wk)' },
   quarterly: { step: 13, periodsPerYear: 4, label: 'Quarterly (13-wk)' },
@@ -1756,12 +1757,16 @@ export function runLiveStrategy(data, includedTickers, opts = {}) {
     maxStalenessDays = DEFAULT_MAX_STALENESS_DAYS, // an older target counts as no view
     seed = 12345,                  // fixed, so the same settings always give the same numbers
     shift = 0,                     // weeks to move the rebalance calendar back; see rebalanceGrid
+    membership = null,             // parsed index-members.json: hold the index's members as they were at
+                                   // each date, whatever `includedTickers` says. Null holds the given stocks
   } = opts;
 
   const freq = FREQUENCIES[frequency];
   if (!freq) return { ok: false, warnings: [`Unknown frequency '${frequency}'.`] };
 
-  const prep = prepareStrategyInputs(data, includedTickers, volHalfLife, DEFAULT_WINDOW_START, { joinLate: true });
+  const prep = membership
+    ? preparePITInputs(data, membership, volHalfLife)
+    : prepareStrategyInputs(data, includedTickers, volHalfLife, DEFAULT_WINDOW_START, { joinLate: true });
   if (!prep.ok) return { ok: false, warnings: prep.warnings };
   const { rf, rfAt, warnings, included, hasLiquidity, capMode, rebalanceRows, sharedCtx } = prep;
 

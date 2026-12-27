@@ -11,7 +11,7 @@
 - **One-bar vendor errors are repaired** in `/api` and in the backtester's fetch. Yahoo printed MAPI and TOWR (April and May 2018), ELTY (2018) and ADRO (November 2024) at a fraction of the real price for one bar. `repairPrints` replaces a bar that moves more than 0.5 in log terms when the next bar undoes it. The live snapshots hold no such bars and are not touched.
 - **IHSG (`^JKSE`) is a price index.** It leaves out dividends, while stock prices here are dividend-adjusted, so any comparison with it flatters the portfolios by their dividend yield: about 2 points between June and December 2026. The walk-forward page shows this as its own step. Equal weight over the same stocks has no such edge.
 - **Weeks the exchange was shut** have no IHSG bar but do have stock bars. The backtest carries the last index close through them.
-- **Fixed ticker lists** in `portfolio-app/data/universe.js`: `UNIVERSE_JK` (36 names, research — optimizer app + backtester) and `FORWARD_TEST_UNIVERSE_JK` (25 IDX large-caps, pinned — the live forward test, frozen at launch). This introduces **survivorship bias** — delisted/merged names are not represented, and neither list is point-in-time. [Backtest](#backtest) measures how much that is worth. The pin means the forward test's opportunity set is fixed by construction: editing `UNIVERSE_JK` changes what the optimizer app and backtester see, never what the 300 live streams trade. (The dashboard fetch additionally unions in any ticker still held in `portfolios.json`, so a removed name keeps being tracked.)
+- **Fixed ticker lists** in `portfolio-app/data/universe.js`: `UNIVERSE_JK` (36 names, research — the optimizer app and the backtester run on their own) and `FORWARD_TEST_UNIVERSE_JK` (25 IDX large-caps, pinned — the live forward test, frozen at launch, and the list the public site opens with). This introduces **survivorship bias** — delisted/merged names are not represented, and neither list is point-in-time. [Backtest](#backtest) measures how much that is worth. The pin means the forward test's opportunity set is fixed by construction: editing `UNIVERSE_JK` changes what the optimizer app and backtester see, never what the 300 live streams trade. (The dashboard fetch additionally unions in any ticker still held in `portfolios.json`, so a removed name keeps being tracked.)
 - **Minimum observations:** correlation needs ≥ `MIN_CORR_OBS = 20` weekly observations; the window auto-expands if too short.
 
 ## Risk-free rate
@@ -108,19 +108,29 @@ The factor model (`useFactorModel`) is **off by default** (the optimizer-config 
 
 - **Expected returns are a choice:** the prior alone, dated analyst targets, each stock's past-year return, both with equal say, or analyst targets with the past-year return where there are none. On the prior alone, Max Sharpe reproduces the prior's own weights.
 - **It is not the live model in two ways.** Its market-cap prior is straight market cap with today's share counts; the live `cap` prior is the square root of market cap (`largeCapBias = 0.25`). And it trusts every analyst target equally, because analyst counts are only archived from 2026; the live Ω depends on them.
-- **Most of a good result can be hindsight.** [`survivorship.mjs`](backtest-portfolio/scripts/survivorship.mjs) runs the same quarterly Max Sharpe walk on today's 45 LQ45 members and on the members as they were at each date (September 2016 to December 2026, after costs, average of four start weeks):
+- **Most of a good result can be hindsight.** [`survivorship.mjs`](backtest-portfolio/scripts/survivorship.mjs) runs the same quarterly Max Sharpe walk on today's 45 LQ45 members and on the members as they were at each date (late August 2016 to December 2026, after costs, average of all 13 start weeks):
 
   | Expected return | Today's members | Members as they were |
   |---|---|---|
-  | Analyst targets | +13.3% a year | −0.7% |
-  | Past-year return | +26.5% | −10.5% |
-  | Both | +27.2% | −9.0% |
-  | *Equal weight* | +15.6% | −1.7% |
+  | Analyst targets | +12.2% a year | −1.3% |
+  | Past-year return | +26.6% | −10.1% |
+  | Both | +26.9% | −8.7% |
+  | *Equal weight* | +15.7% | −1.6% |
   | *IHSG* | +0.2% | +0.2% |
 
   The signals that look best on today's stocks are the worst on the real ones.
+- **No setup tested so far beats equal weight by more than luck could explain.** The Backtest page tests the lead over the same stocks at equal weight with the live test's bootstrap, on weekly log returns averaged over every start week ([`evidence.js`](backtest-portfolio/src/evidence.js)). On the live test's 25 stocks, Max Sharpe on analyst targets leads by 2.2 points a year (p = 0.33). On the LQ45 members as they were, with the same settings:
+
+  | Against equal weight | Lead a year | 95% interval | p |
+  |---|---|---|---|
+  | Max Sharpe, analyst targets | +0.3 points | −3.0 to +3.7 | 0.88 |
+  | Max Sharpe, past-year return | −8.6 | −17.2 to +1.0 | 0.07 |
+  | Max Sharpe, both | −7.1 | −14.1 to +0.6 | 0.07 |
+  | Min variance | −0.9 | −4.7 to +3.1 | 0.67 |
+
+  Two things a p-value can't see: the 25 stocks were chosen in 2026, and whoever tries many setups will find a good one.
 - **The analyst targets change source.** They come from Bloomberg up to late August 2026 and from Yahoo Finance since, saved every Sunday. In the 11 weeks both cover, for the 25 live-test stocks, Yahoo's were 1.9% higher on average; the median gap was 2.1% and the largest 27%. Yahoo's targets need at least three analysts, because otherwise one opinion decides them: CUAN's only analyst implied a gain of 690%. A target counts for 120 days. A stock without one falls back on the prior, or on its past-year return, and the page says how often that happened.
-- **The start week matters.** A quarterly walk can start in any of 13 weeks. On the page's default setup the other starts it shows run from +8.1% to +11.9% a year.
+- **The start week matters.** A quarterly walk can start in any of 13 weeks. On the page's default setup they run from +8.7% to +12.8% a year. The page shows one start and says what the others made.
 - **The walk starts once two stocks have traded for a year**, and later listings join a year after they list.
 - **The worst fall is measured on weekly closes**, so anything that recovered within a week is missed. The live page uses daily closes.
 - **Tail-aware weights are approximate.** The page searches over 60 simulated paths per rebalance so that a run takes seconds; a longer search can move the result by a point or so a year.

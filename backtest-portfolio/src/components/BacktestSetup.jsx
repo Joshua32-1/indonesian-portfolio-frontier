@@ -1,6 +1,8 @@
 import { Field, SetupPanel } from '../../../live-dashboard-portfolio/src/components/Controls.jsx';
 import { day } from '../../../live-dashboard-portfolio/src/labels.js';
 import { ANALYST_MODES } from '../backtestEngine.js';
+import { GUIDE } from '../guide.js';
+import SettingsGuide from './SettingsGuide.jsx';
 import {
   DEFAULTS, FREQUENCIES, KAPPAS, LONG_HISTORY, PRIORS, SECTOR_CAPS, SIGNALS, STOCK_CAPS, STRATEGIES, TAUS,
   WITHOUT_PRIOR, signalOf, strategyOf, tauCounts,
@@ -10,7 +12,9 @@ const numbers = values => values.map(v => ({ id: v, name: v.toFixed(2) }));
 const caps = values => values.map(v => ({ id: v, name: v === 1 ? 'No limit' : `${v * 100}%` }));
 
 export default function BacktestSetup({ setup, onChange, onReset, tickers, stocks, onStocks, hasViews }) {
-  const set = key => value => onChange({ [key]: value });
+  const setting = key => ({
+    label: GUIDE[key].label, hint: GUIDE[key].text, value: setup[key], onChange: value => onChange({ [key]: value }),
+  });
   const minVar = setup.strategy === 'MinVar';
   const signals = SIGNALS.map(s => {
     const missing = !hasViews && ANALYST_MODES.includes(s.id);
@@ -23,23 +27,20 @@ export default function BacktestSetup({ setup, onChange, onReset, tickers, stock
   return (
     <>
       <SetupPanel summary={`${strategyOf(setup.strategy).name} · ${signalOf(setup.signal).name}`} onReset={changed ? onReset : null}>
-        <Field label="Strategy" hint="What the optimizer aims for. Tail-aware versions give up some return for smaller worst cases, and take longer to run."
-          value={setup.strategy} options={STRATEGIES} onChange={set('strategy')} />
-        <Field label="Expected return" hint="Where the optimizer gets its view of each stock's return. Min variance ignores it."
-          value={setup.signal} options={signals} onChange={set('signal')} disabled={minVar} />
-        <Field label="Prior" hint="The portfolio the model falls back on where it has no view. Without one, the views are used as they are."
-          value={setup.prior} options={PRIORS} onChange={set('prior')} disabled={minVar} />
-        <Field label="τ, view strength" hint="Higher moves the result further from the prior. It needs both a prior and a view."
-          value={setup.tau} options={numbers(TAUS)} onChange={set('tau')} disabled={minVar || !tauCounts(setup)} />
-        <Field label="κ, turnover brake" hint="0 trades all the way to the new weights; 0.75 goes a quarter of the way."
-          value={setup.kappa} options={numbers(KAPPAS)} onChange={set('kappa')} />
-        <Field label="Rebalance" value={setup.frequency} options={FREQUENCIES} onChange={set('frequency')} />
-        <Field label="Limit per stock" value={setup.stockCap} options={caps(STOCK_CAPS)} onChange={set('stockCap')} />
-        <Field label="Limit per sector" value={setup.sectorCap} options={caps(SECTOR_CAPS)} onChange={set('sectorCap')} />
-        <Field label="Returns" hint="Costs are brokerage, sales tax and a spread that depends on liquidity."
-          value={setup.net} options={[{ id: true, name: 'After costs' }, { id: false, name: 'Before costs' }]} onChange={set('net')} />
+        <Field {...setting('strategy')} options={STRATEGIES} />
+        <Field {...setting('signal')} options={signals} disabled={minVar} />
+        <Field {...setting('prior')} options={PRIORS} disabled={minVar} />
+        <Field {...setting('tau')} options={numbers(TAUS)} disabled={minVar || !tauCounts(setup)} />
+        <Field {...setting('kappa')} options={numbers(KAPPAS)} />
+        <Field {...setting('frequency')} options={FREQUENCIES} />
+        <Field {...setting('stockCap')} options={caps(STOCK_CAPS)} />
+        <Field {...setting('sectorCap')} options={caps(SECTOR_CAPS)} />
+        <Field {...setting('net')} options={GUIDE.net.choices} />
       </SetupPanel>
-      <StockPicker tickers={tickers} stocks={stocks} onStocks={onStocks} />
+      <div className="bt-folds">
+        <SettingsGuide setup={setup} />
+        <StockPicker tickers={tickers} stocks={stocks} onStocks={onStocks} />
+      </div>
     </>
   );
 }
@@ -53,7 +54,7 @@ function StockPicker({ tickers, stocks, onStocks }) {
   const late = stocks.filter(t => !old.includes(t)).length;
 
   return (
-    <details className="bt-stocks">
+    <details className="bt-fold">
       <summary>
         <b>{stocks.length} of {tickers.length} stocks</b>
         <span>

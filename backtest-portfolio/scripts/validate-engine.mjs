@@ -3,11 +3,14 @@
  * validate-engine.mjs — does the backtest cheat, and does it add up?
  *
  * Runs on made-up prices from a fixed seed, so it needs no data files and no network. Run it after
- * any change to src/backtestEngine.js.
+ * any change to src/backtestEngine.js, src/evidence.js, src/settings.js or src/guide.js.
  *
  *   npm run validate
  */
-import { SECTOR_MAP, VIEW_MODES, runLiveStrategy } from '../src/backtestEngine.js';
+import { FREQUENCIES, SECTOR_MAP, VIEW_MODES, runLiveStrategy } from '../src/backtestEngine.js';
+import { testLead } from '../src/evidence.js';
+import { GUIDE } from '../src/guide.js';
+import { DEFAULTS, PRIORS, SIGNALS, STRATEGIES, normalise, resultKey, testRows } from '../src/settings.js';
 import { EXTENDED_UNIVERSE_JK, UNIVERSE_JK, toBare } from '../../portfolio-app/data/universe.js';
 
 let passed = 0, failed = 0;
@@ -127,6 +130,20 @@ console.log('\n── Stocks that list later ──');
     run({ viewMode: 'off' }, undefined, ['AAA', LATE]).window.start >= joins);
 }
 
+// ── The members of an index, as they were ───────────────────────────────────
+console.log('\n── Index members at the time ──');
+{
+  const before = ['AAA', 'BBB', 'CCC', 'DDD'], after = ['CCC', 'DDD', 'EEE', 'FFF'], review = '2018-01-01';
+  const members = ({ date }) => (date < review ? before : after);
+  // One list a month, like the real archive.
+  const dates = Array.from({ length: 72 }, (_, month) => iso(Date.UTC(2015, month, 1)));
+  const snapshots = dates.map(date => ({ date, members: members({ date }).map(ticker => ({ ticker, weight: 25, shares: 1000 })) }));
+  const held = books(run({ membership: { dates, snapshots }, viewMode: 'both' }));
+  check('a stock is held only while it is a member', Object.values(held).every(rows => rows.length > 10
+    && rows.every(row => EVERYONE.every(name => members(row).includes(name) || !row[name]))));
+  check('equal weight spreads the money over the members of the day', held.EqualWeight.every(row => members(row).every(name => near(row[name], 25, 0.01))));
+}
+
 // ── It adds up ──────────────────────────────────────────────────────────────
 console.log('\n── The numbers agree with each other ──');
 {
@@ -210,6 +227,65 @@ console.log('\n── Settings ──');
 
   const missing = [...new Set([...UNIVERSE_JK, ...EXTENDED_UNIVERSE_JK].map(toBare))].filter(t => !SECTOR_MAP[t]);
   check('every stock on the research lists has a sector', missing.length === 0, missing.join(', '));
+
+  // The page explains its settings in words. Hold the words that make a claim to it.
+  check('every setting and every option is explained', same(Object.keys(GUIDE), ['strategy', 'signal', 'prior', 'tau', 'kappa', 'frequency', 'stockCap', 'sectorCap', 'net'])
+    && Object.keys(DEFAULTS).every(key => GUIDE[key]?.label && GUIDE[key].text)
+    && [[STRATEGIES.map(s => ({ id: resultKey(s.id) })), 'strategy'], [SIGNALS, 'signal'], [PRIORS, 'prior']].every(([options, key]) => (
+      options.every(({ id }) => GUIDE[key].choices.find(choice => choice.id === id)?.note))));
+  const [cap, half, equal] = ['cap', 'shrunk', 'equal'].map(priorMode => weights({ viewMode: 'off', priorMode }));
+  check('"half and half" is halfway between market cap and equal weight',
+    half.every((row, i) => NAMES.every(n => near(row[n], (cap[i][n] + equal[i][n]) / 2, 0.1))));
+  const away = [0.01, 0.03, 0.1].map(tau => weights({ factorConfig: { tau } })
+    .reduce((sum, row, i) => sum + NAMES.reduce((s, n) => s + Math.abs(row[n] - cap[i][n]), 0), 0));
+  check('a higher τ moves further from the prior', away[0] < away[1] && away[1] < away[2], away.join(' '));
+}
+
+// ── The test against equal weight ───────────────────────────────────────────
+console.log('\n── Against equal weight ──');
+{
+  const starts = Array.from({ length: FREQUENCIES.quarterly.step }, (_, shift) => run({ shift }));
+  const gap = figure => starts.reduce((sum, { metrics: m }) => sum + m.MaxSharpe[figure] - m.EqualWeight[figure], 0) / starts.length;
+  const [net, gross] = ['net', 'gross'].map(side => testLead(starts, 'MaxSharpe', side));
+  check('the lead tested is the average gap between the yearly returns',
+    near(net.value, gap('annReturn'), 0.001) && near(gross.value, gap('grossAnnReturn'), 0.001) && gross.value > net.value,
+    `${net.value} vs ${gap('annReturn')}, ${gross.value} vs ${gap('grossAnnReturn')}`);
+  check('equal weight has no lead over itself', same(testLead(starts, 'EqualWeight'), { value: 0, low: 0, high: 0, p: 1 }));
+
+  // Runs made of nothing but the weekly leads given, against an equal weight that stands still.
+  const start = Date.parse('2016-08-26');
+  const made = (leads, from = 0) => ({
+    dates: [0, ...leads].map((_, i) => iso(start + (from + i) * 7 * DAY)),
+    curves: { EqualWeight: { net: [0, ...leads].map(() => 100) }, MaxSharpe: { net: leads.reduce((path, x) => [...path, path.at(-1) * Math.exp(x)], [100]) } },
+    metrics: { EqualWeight: { annReturn: 0 } },
+  });
+  const steady = (weeks, lead) => Array(weeks).fill(lead);
+  check('every start week counts the same, however long its run',
+    near(testLead([made(steady(120, 0)), made(steady(60, 0.002), 30)], 'MaxSharpe').value, Math.expm1(0.001 * 52)));
+  check('too few weeks to test gives no answer', testLead([made(steady(15, 0.002))], 'MaxSharpe') === null);
+
+  let state = 11;
+  const random = () => { state = (state * 16807) % 2147483647; return state / 2147483647; };
+  const normal = () => 0.01 * Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
+  // Ten years of luck from four start weeks, which mostly hold the same stocks and so move together.
+  const luck = Array.from({ length: 400 }, () => {
+    const shared = Array.from({ length: 520 }, normal);
+    return testLead([0, 3, 6, 9].map(from => made(shared.slice(from).map(x => x + normal() / 2), from)), 'MaxSharpe');
+  });
+  const rate = luck.filter(t => t.p < 0.05).length / luck.length;
+  check('pure luck is called significant about 5% of the time', rate > 0.025 && rate < 0.075, `rate ${rate}`);
+  check('the interval excludes zero exactly when p < 0.05', luck.every(t => (t.p < 0.05) === (t.low > 0 || t.high < 0)));
+
+  const every = STRATEGIES.flatMap(({ id: strategy }) => PRIORS.flatMap(({ id: prior }) => SIGNALS.flatMap(({ id: signal }) => [true, false].map(hasViews => (
+    { hasViews, setup: normalise({ ...DEFAULTS, strategy, prior, signal }, hasViews) })))));
+  check('whatever is chosen, exactly one row is the reader\'s own', every.every(({ setup, hasViews }) => {
+    const own = testRows(setup, NAMES, hasViews).filter(row => row.chosen);
+    return own.length === 1 && own[0].strategy === setup.strategy && (own[0].signal ?? setup.signal) === setup.signal;
+  }));
+  const rows = testRows(DEFAULTS, NAMES, true);
+  check('each row holds one run per start week, and min variance needs none of its own',
+    same(rows.map(row => row.signal), ['analyst', 'sample', 'both', null]) && rows.every(row => new Set(row.jobs.map(job => job.options.shift)).size === 13)
+    && new Set(rows.flatMap(row => row.jobs.map(job => job.key))).size === 39);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

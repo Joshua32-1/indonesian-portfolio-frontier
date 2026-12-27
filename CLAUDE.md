@@ -13,7 +13,7 @@ A **monorepo** for an Indonesia Stock Exchange (IDX) quantitative portfolio work
 | [`live-dashboard-portfolio/`](live-dashboard-portfolio/) | **Tracker** — the live walk-forward test: every committed weight, daily prices, and the page that scores them vs. IHSG and equal weight. Consumes weights appended either by hand or by the automated weekly rebalance. | On the site, as its opening page |
 | [`workbench/`](workbench/) + [`api/`](api/) | **The public site** — four pages: Walk-forward (opens first), Optimizer, Backtest, Universe. Composes the three apps in place (no fork). The optimizer and the backtester run over an **editable, live-fetched ticker universe** from `/api` serverless functions instead of static snapshots. | Vercel (production) |
 
-The backtester and the `/api` functions import `portfolio-app/src/math/` directly, and the backtest page borrows the walk-forward page's charts, controls and `labels.js`. `live-dashboard-portfolio/src/` imports from no other app, so it still builds from its own folder; keep it that way. The optimizer is the source of weights; the dashboard tracks them. Weights reach the dashboard either manually (analyst copies from the Analytics tab) or via the automated weekly rebalance ([`portfolio-app/scripts/optimize.mjs`](portfolio-app/scripts/optimize.mjs) + `.github/workflows/weekly-rebalance.yml`). See [ARCHITECTURE.md](ARCHITECTURE.md).
+The backtester and the `/api` functions import `portfolio-app/src/math/` directly, and the backtest page borrows the walk-forward page's charts, controls, `labels.js` and luck test (`src/math/inference.js`). `live-dashboard-portfolio/src/` imports from no other app, so it still builds from its own folder; keep it that way. The optimizer is the source of weights; the dashboard tracks them. Weights reach the dashboard either manually (analyst copies from the Analytics tab) or via the automated weekly rebalance ([`portfolio-app/scripts/optimize.mjs`](portfolio-app/scripts/optimize.mjs) + `.github/workflows/weekly-rebalance.yml`). See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Commands
 
@@ -68,10 +68,12 @@ UNIVERSE=BBCA,… npm run sweep           #   Sweeps PRIOR × VIEWS × TAU (λ/�
                                         #   prints the settings to carry back into optimizer-config
                                         #   .json / optimize.mjs. Σ is built once per frequency and
                                         #   shared across configs (riskCache) — roughly halves it.
-npm run validate         # node scripts/validate-engine.mjs — look-ahead, costs, calendars, late listings.
-                         #   RUN AFTER ANY src/backtestEngine.js or portfolio-app/src/math/ CHANGE (no network)
+npm run validate         # node scripts/validate-engine.mjs — look-ahead, costs, calendars, late listings, index
+                         #   members, the test against equal weight, the page's settings guide. RUN AFTER ANY
+                         #   src/{backtestEngine,evidence,settings,guide}.js or portfolio-app/src/math/ CHANGE (no network)
 npm run survivorship     # node scripts/survivorship.mjs — the same walk on today's LQ45 members and on the
-                         #   members as they were → src/survivorship.json (committed; the page shows it)
+                         #   members as they were, each tested against equal weight, over all 13 start weeks
+                         #   → src/survivorship.json (committed; the page shows it). About 2 minutes
 npm run dev              # predev refreshes the BI-Rate archive + price history, then Vite (port 5174).
                          #   NOTHING in public/ is committed — the Regenerate button in the Reference
                          #   panel rebuilds the precompute over the current universe selection.
@@ -108,8 +110,8 @@ npm run share-image --prefix workbench          # redraw public/og.png, the pict
 
 | Export | Role | Read by | Takes effect |
 |--------|------|---------|--------------|
-| `UNIVERSE_JK` | **Research** universe — edit freely | optimizer app, backtester | Next `npm run dev` in either app — `portfolio-app`'s predev always refetches; `backtest-portfolio`'s `fetch-if-stale` refetches because the ticker set changed |
-| `FORWARD_TEST_UNIVERSE_JK` | **Pinned production** universe (25 names, frozen) | `optimize.mjs`, dashboard fetch, `fetch-snapshot.js --forward-test` | Only by deliberately editing the frozen list |
+| `UNIVERSE_JK` | **Research** universe — edit freely | optimizer app and backtester run on their own (not the public site) | Next `npm run dev` in either app — `portfolio-app`'s predev always refetches; `backtest-portfolio`'s `fetch-if-stale` refetches because the ticker set changed |
+| `FORWARD_TEST_UNIVERSE_JK` | **Pinned production** universe (25 names, frozen) | `optimize.mjs`, dashboard fetch, `fetch-snapshot.js --forward-test`, and the public site as its default list | Only by deliberately editing the frozen list |
 
 The same file also carries the **universe tiers** the analyst-view archive spans — `CORE_TIER_JK` (25, frozen; *not* `UNIVERSE_JK`, which is now the 36-name holdings book), `LQ45_ADDITIONS_JK` (25), `BROAD_ADDITIONS_JK` (36), their union `EXTENDED_UNIVERSE_JK` (86), `HISTORICAL_MEMBERS_JK` (40 former LQ45 members, for point-in-time backtests only), plus `tierOf()` / `tierAtMost()`. These are **labels, not fetch lists**: nothing prices them automatically. They exist so a backtest, a sweep, or the workbench can opt into a wider opportunity set (`UNIVERSE=… npm run backtest`) and so every archived name says where it came from. The exception is `TARGET_CAPTURE_JK` (130: all of the above plus `UNIVERSE_JK`), which *is* fetched: it is what the weekly Yahoo targets and the dividend record cover. See [API.md](API.md#3b-analyst-viewsjson--the-point-in-time-target-archive-backtest-μ-signal).
 
@@ -121,7 +123,7 @@ The same file also carries the **universe tiers** the analyst-view archive spans
 2. **`src/math/` modules must stay pure** — no React, no I/O, no DOM. They take data, return data. This is what makes them testable by `validate-factors.mjs` and reusable across the apps (the backtester imports them directly from `portfolio-app/src/math/`).
 3. **Run the validation suite after editing any `src/math/` file:** `cd portfolio-app && node scripts/validate-factors.mjs`. It exercises legacy vs. tail-aware modes, the factor model, shrinkage, and stress outputs.
 4. **Never hand-edit `live-market-snapshot.json`** in either app — it is generated by a fetch script. To change it, change the fetch script or the ticker list and re-run.
-4b. **The workbench's ticker edits are session-local and do NOT change the repo.** The workbench reads `UNIVERSE_JK` (the RESEARCH list) purely as its default; edits live in `localStorage`. It never touches `FORWARD_TEST_UNIVERSE_JK`, which is what the live forward test and the weekly rebalance run on. To change either canonical list, use the [`add-ticker`](.claude/skills/add-ticker/SKILL.md) skill.
+4b. **The workbench's ticker edits are session-local and do NOT change the repo.** The workbench opens on `FORWARD_TEST_UNIVERSE_JK`, so its optimizer and backtest are about the stocks the live test holds. It only reads that list: edits live in `localStorage` and can't reach the live forward test or the weekly rebalance. To change either canonical list, use the [`add-ticker`](.claude/skills/add-ticker/SKILL.md) skill.
 4c. **`api/_lib/yahoo.mjs` deliberately duplicates the two CLI fetch scripts' conventions** rather than being imported by them — those scripts feed the committed snapshot, the write-once `view-history/` captures, and four CI workflows. Change a convention in one place and mirror it in the others.
 5. **`portfolios.json` is the one manually-maintained data file.** It is append-only: add new dated `rebalances[]` entries, never overwrite history. Weights are fractions that must sum to ~1.00. See [API.md](API.md#2-portfoliosjson).
 6. **Don't trust a number without reading [ASSUMPTIONS.md](ASSUMPTIONS.md).** The model bakes in IDX-specific calibration (analyst optimism, BI-Rate, annualization conventions).

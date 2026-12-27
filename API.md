@@ -425,7 +425,7 @@ Every stream, the equal-weight basket and IHSG are priced from one table of simp
 | `forwardTest.js` · `openForwardTest(snapshot, portfolios)` → `scoreGroup(test, start, rules)` | Everything the page shows: all streams with the same start, scored under one set of rules, next to both benchmarks |
 | `testsIn`, `choicesIn`, `moveToTest`, `findStream`, `verdictDate` | Which tests and setups the record holds |
 | `hypothesisReadings`, `signalReadings`, `returnSteps`, `ownEvidence`, `averageEvidence` | Where each prediction stands, the index-to-result steps, and the evidence panel's numbers |
-| `inference.js` · `testMean(active, opts)` / `testBest(columns, opts)` | Is it luck? Stationary bootstrap for one stream, and White's reality check for the best of many. Seeded, so a record always gives the same p-value |
+| `inference.js` · `testMean(active, opts)` / `testBest(columns, opts)` | Is it luck? Stationary bootstrap for one stream, and White's reality check for the best of many. Seeded, so a record always gives the same p-value. `opts.perYear` is the number of periods in a year: 252 days unless told otherwise |
 | `attribution.js` · `buildLiveAttribution(portfolio, panel, inception, opts)` | What each stock added (Carino-linked, so it sums to the return) and its share of the risk |
 | `transactionCosts.js` · `halfSpreadBps(advIDR)`, `trailingADV(…)`, `rebalanceCostVector(…)` | The backtester's cost model, copied so that this app builds from its own folder |
 | `../liveRecord.js` · `packRecord` / `unpackRecord` | The two data files as one smaller file for the browser |
@@ -440,6 +440,9 @@ Check them with `node live-dashboard-portfolio/scripts/validate-tracker.mjs` (no
 | `runStrategyBacktest(data, tickers, opts)` | Every frequency, tail penalty and κ in one call, for `npm run backtest` and `npm run sweep` |
 | `PRIOR_MODES`, `VIEW_MODES` | `cap · shrunk · equal · none`, and `off · analyst · sample · both · hybrid` |
 | `settings.js` · `jobFor(setup, stocks, opts)` | The page's menus as one run: `options` for the engine, and a `key` two runs share exactly when their numbers would match |
+| `settings.js` · `testRows(setup, stocks, hasViews)` | What the page tests against equal weight, with one run per start week in each row |
+| `evidence.js` · `testLead(runs, key, side?)` | A strategy's yearly lead over equal weight, averaged over the start weeks in `runs`: `{ value, low, high, p }`, or null with too few weeks. Uses the live test's `testMean` |
+| `guide.js` · `GUIDE` | Each setting's label, explanation and options, for the page's guide and tooltips |
 | `backtestWorker.js` | In: `{ type: 'init', data, views }`, then `{ type: 'run', key, options, brief }`. Out: `{ key, type: 'progress' \| 'result' \| 'error', … }` |
 
 Check the engine with `npm run validate` in `backtest-portfolio/` (made-up prices, no network).
