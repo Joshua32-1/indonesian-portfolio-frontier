@@ -4,8 +4,9 @@
  * TWO ticker lists, deliberately separate:
  *
  *   UNIVERSE_JK              — the RESEARCH universe. Free to edit. Drives the
- *                              optimizer app and the backtester, and takes effect
- *                              the next time each app's fetch script runs
+ *                              optimizer app and the backtester when they run on
+ *                              their own, and takes effect the next time each
+ *                              app's fetch script runs
  *                              (portfolio-app: `npm run dev` / `npm run build`
  *                              via predev; backtest-portfolio: `npm run fetch`).
  *
@@ -20,6 +21,8 @@
  *   • backtest-portfolio/scripts/fetch-backtest-history.mjs     → UNIVERSE_JK
  *   • portfolio-app/scripts/optimize.mjs                        → FORWARD_TEST_UNIVERSE_JK
  *   • live-dashboard-portfolio/scripts/fetch-daily-snapshot.mjs → FORWARD_TEST_UNIVERSE_JK
+ *   • workbench/src/universe/UniverseContext.jsx                → FORWARD_TEST_UNIVERSE_JK,
+ *       as the list the public site opens with (a visitor's edits stay in their browser)
  *
  * Use the Yahoo `.JK` suffix (e.g. 'GOTO.JK').
  *
@@ -30,8 +33,9 @@
  */
 
 /**
- * RESEARCH universe — optimizer app + backtester. Edit freely; the live forward
- * test does not read this list. Use the Yahoo `.JK` suffix.
+ * RESEARCH universe — optimizer app + backtester, run on their own. Edit freely;
+ * neither the live forward test nor the public site reads this list. Use the
+ * Yahoo `.JK` suffix.
  *
  * Currently the 36-name live holdings book (2026-10-16). It is NOT the archive's
  * 'core' tier — that is CORE_TIER_JK below, so editing this list never relabels

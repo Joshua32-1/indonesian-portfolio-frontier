@@ -9,8 +9,8 @@ description: Add or remove an IDX ticker in portfolio-app/data/universe.js — e
 
 | List | Drives | Cost of changing |
 |------|--------|------------------|
-| `UNIVERSE_JK` | Optimizer app (`portfolio-app`), backtester (`backtest-portfolio`) | Cheap. Research only. **Cannot** affect the live forward test. |
-| `FORWARD_TEST_UNIVERSE_JK` | The 300 live forward-test streams (`optimize.mjs` + the dashboard's lean snapshot) | **Starts a new experiment.** Read part B first. |
+| `UNIVERSE_JK` | Optimizer app (`portfolio-app`) and backtester (`backtest-portfolio`) run on their own | Cheap. Research only. **Cannot** affect the live forward test. |
+| `FORWARD_TEST_UNIVERSE_JK` | The 300 live forward-test streams (`optimize.mjs` + the dashboard's lean snapshot), and the list the public site opens with | **Starts a new experiment.** Read part B first. |
 
 Both use the Yahoo `.JK` suffix, e.g. `'GOTO.JK'`. `UNIVERSE_JK` is currently 36 names (`WIFI.JK … LSIP.JK`, the live holdings book); `FORWARD_TEST_UNIVERSE_JK` is the frozen 25 (`BBCA.JK … ISAT.JK`).
 

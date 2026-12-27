@@ -103,7 +103,8 @@ function UniverseStatus() {
   return (
     <>
       <span>
-        {symbols.length} stocks{!isDefault && !isStale && ', your list'}
+        {isDefault ? `The live test's ${symbols.length} stocks` : `${symbols.length} stocks`}
+        {!isDefault && !isStale && ', your list'}
         {isStale && <span className="changed"> (changed, not loaded yet)</span>}
       </span>
       {asOf?.lastBar && (

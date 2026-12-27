@@ -98,9 +98,8 @@ export default function UniversePanel() {
         <div style={s.h}>UNIVERSE ({symbols.length})</div>
         <div style={s.note}>
           Edits are <strong style={{ color: '#7DA8C7' }}>local to this browser</strong> and drive both the
-          OPTIMIZER and BACKTEST tabs. They do not change{' '}
-          <code style={{ color: '#94A3B8' }}>portfolio-app/data/universe.js</code>, the weekly
-          rebalance, or the forward-test matrix.
+          OPTIMIZER and BACKTEST tabs. The list starts as the live test's {DEFAULT_SYMBOLS.length} stocks, and
+          editing it never changes that test or its weekly rebalance.
         </div>
       </div>
 
@@ -147,7 +146,7 @@ export default function UniversePanel() {
             onClick={resetToDefault}
             style={{ ...s.btn, marginLeft: 'auto', opacity: isDefault ? 0.4 : 1 }}
             disabled={isDefault}
-            title={`Restore the ${DEFAULT_SYMBOLS.length} names in universe.js`}
+            title={`Restore the live test's ${DEFAULT_SYMBOLS.length} stocks`}
           >
             RESET TO DEFAULT
           </button>

@@ -5,14 +5,13 @@
  * for them" — shared by the OPTIMIZER and BACKTEST tabs so both always run over the
  * same universe.
  *
- * Edits are SESSION-LOCAL: persisted to localStorage, never written back to the repo.
- * portfolio-app/data/universe.js stays the canonical list that the weekly-rebalance
- * cron and the 300-stream forward test run on.
+ * It opens on the live test's own stocks. Edits are SESSION-LOCAL: persisted to localStorage,
+ * never written back to the repo, so nothing here can move what the live test trades.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { UNIVERSE_JK, toBare, toJK } from '../../../portfolio-app/data/universe.js';
+import { FORWARD_TEST_UNIVERSE_JK, toBare, toJK } from '../../../portfolio-app/data/universe.js';
 import {
   clearCache,
   dataAsOf,
@@ -23,10 +22,10 @@ import {
 } from './marketDataClient.js';
 
 /** Bump when the stored shape changes so old entries are discarded, not misread. */
-const STORAGE_KEY = 'idx-workbench.universe.v1';
+const STORAGE_KEY = 'idx-workbench.universe.v2';
 
-/** UNIVERSE_JK from portfolio-app/data/universe.js — imported, never duplicated. */
-export const DEFAULT_SYMBOLS = [...UNIVERSE_JK];
+/** The live test's stocks, so that the optimizer and the backtest are about the portfolio on the opening page. */
+export const DEFAULT_SYMBOLS = [...FORWARD_TEST_UNIVERSE_JK];
 
 const UniverseCtx = createContext(null);
 
@@ -71,7 +70,9 @@ export function UniverseProvider({ enabled, children }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(symbols));
+      // Only an edited list is kept, so that a new default reaches everyone who never made their own.
+      if (sameSet(symbols, DEFAULT_SYMBOLS)) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, JSON.stringify(symbols));
     } catch {
       // Private-mode / quota failures are not worth breaking the app over.
     }
