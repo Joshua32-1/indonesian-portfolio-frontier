@@ -5,14 +5,22 @@
 .wf .bt-problem { margin: 0 0 12px; padding: 12px 16px; border: 1px solid #5c4a1c; border-radius: 10px; background: #17150f; }
 .bt-stale { opacity: 0.45; transition: opacity 0.2s 0.25s; }
 
-/* ── Stocks ───────────────────────────────────────────────────────────────── */
-.wf .bt-stocks { margin: -16px 0 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
-.bt-stocks summary { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 11px 0; cursor: pointer; list-style: none; }
-.bt-stocks summary::-webkit-details-marker { display: none; }
-.bt-stocks summary b { font-weight: 500; color: #7db7f5; }
-.bt-stocks summary b::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px; border: solid #7db7f5; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 0.12s; }
-.bt-stocks[open] summary b::before { transform: rotate(45deg); }
-.bt-stocks summary span { color: var(--dim); font-size: 13px; }
+/* ── Settings explained, stocks ───────────────────────────────────────────── */
+.bt-folds { margin: -16px 0 20px; }
+.bt-fold { border-bottom: 1px solid var(--line); font-size: 14px; }
+.bt-fold summary { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 11px 0; cursor: pointer; list-style: none; }
+.bt-fold summary::-webkit-details-marker { display: none; }
+.bt-fold summary b { font-weight: 500; color: #7db7f5; }
+.bt-fold summary b::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px; border: solid #7db7f5; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 0.12s; }
+.bt-fold[open] summary b::before { transform: rotate(45deg); }
+.bt-fold summary span { color: var(--dim); font-size: 13px; }
+.wf .bt-guide { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px 36px; padding: 6px 0 22px; }
+.bt-guide dt { font-weight: 600; }
+.bt-guide dd { color: var(--mid); }
+.bt-guide li { position: relative; margin-top: 6px; padding-left: 16px; color: var(--dim); }
+.bt-guide li b { font-weight: 500; color: var(--mid); }
+.bt-guide li[aria-current] b { color: var(--text); }
+.bt-guide li[aria-current]::before { content: ''; position: absolute; left: 1px; top: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .bt-picks { display: grid; gap: 12px; justify-items: start; padding: 4px 0 16px; }
 .bt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .bt-chips button { min-width: 60px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
@@ -22,11 +30,10 @@
 /* ── Charts and tables ────────────────────────────────────────────────────── */
 .bt-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--key); }
 .bt-rule { flex: none; width: 1px; height: 14px; margin: 0 5px; background: #71839a; }
-.bt-gap { margin-top: 18px; }
+.wf-legend + .wf-rows { margin-top: 18px; }
 .bt-gap .range { background: #2c4668; }
 .bt-gap .zero { background: #71839a; }
 .bt-gap .wf-ci { grid-template-columns: 164px minmax(0, 1fr) 132px; }
-.bt-gap .on > div:first-child { font-weight: 600; }
 .bt-switches { display: flex; flex-wrap: wrap; gap: 8px; }
 .bt-compare th + td { width: 19%; }
 .bt-compare .none { text-align: center; color: #4c6078; }
@@ -47,7 +54,6 @@
 @keyframes bt-appear { from { opacity: 0; } }
 
 @media (max-width: 720px) {
-  .wf .bt-stocks { margin-top: -12px; }
   .bt-gap .wf-ci { grid-template-columns: minmax(0, 1fr) auto; }
   .bt-running progress { width: 80px; }
 }
