@@ -37,7 +37,8 @@ Quant and IDX terms used across this repo. Each entry: a one-line definition and
 - **Robust portfolio (★)** — the tail-aware fixed allocation; the recommended implementable output. → `monteCarlo.js`.
 - **Sharpe ratio** — `(μ_p − r_f)/σ_p`, excess return per unit of risk. → `sharpeRatio` (optimizer, forward-looking on scenario moments). **Ex-post** (backtest + live tracker) it is estimated from the realized per-period excess series as `mean(e_t)/sd(e_t) × √ppy`, where `e_t = r_t − rf_t` and `rf_t` is the BI-Rate in effect during period *t*. → [`performance.js`](portfolio-app/src/math/performance.js). Note this does **not** reconstruct from the displayed annualized return and vol — those stay geometric.
 - **Signal** — where each stock's expected return comes from: analyst targets, its past-year return, or both. Black-Litterman blends it with the prior. → `returnSignals.js`, `optimize.mjs --signal`, the backtester's `VIEW_MODES`.
-- **Stationary bootstrap** — resamples runs of consecutive days to ask how often luck alone gives a lead this large. → `testMean`, `inference.js`.
+- **Start week** — which week of the holding period a backtest begins in. A quarterly one can start in any of 13, and a lucky start is worth points a year, so leads are averaged over all of them. → `shift`, `testLead`.
+- **Stationary bootstrap** — resamples runs of consecutive days (weeks, in the backtest) to ask how often luck alone gives a lead this large. → `testMean`, `inference.js`; `testLead`, `evidence.js`.
 - **Stitched index** — a continuously-compounding performance index that never resets on rebalance. → `buildTrackerSeries`, dashboard.
 - **Tail gap** — `E[r] − CVaR₅%`; the quantity scaled by λ in the objective. → `computeTailMetrics`.
 - **Tail penalty (λ)** — weight on tail risk in the objective; default 0.10. Higher λ = more downside-averse. → `DEFAULT_TAIL_PENALTY`.

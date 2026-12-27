@@ -15,7 +15,7 @@ my-portfolio-app/
 │
 ├── portfolio-app/                  # OPTIMIZER — local research tool
 │   ├── data/
-│   │   ├── universe.js              # UNIVERSE_JK (research) + FORWARD_TEST_UNIVERSE_JK (pinned, live)
+│   │   ├── universe.js              # UNIVERSE_JK (research) + FORWARD_TEST_UNIVERSE_JK (pinned: live test, site default)
 │   │   │                            #   + LQ45/BROAD/HISTORICAL tiers: what the view archive covers
 │   │   ├── fetch-snapshot.js        # Yahoo + BI-Rate → live-market-snapshot.json (~1MB)
 │   │   ├── refresh-sectors.js       # update sector labels only
@@ -42,12 +42,15 @@ my-portfolio-app/
 │   │   ├── fetch-backtest-history.mjs  # full daily+weekly history + dollar-vol + shares-out
 │   │   ├── run-strategy-backtest.mjs   # precompute tail-aware variants × frequency × κ-sweep
 │   │   ├── sweep-configs.mjs           # config search for one stock selection
-│   │   ├── survivorship.mjs            # how much of a result is picking the stocks today → src/survivorship.json
+│   │   ├── survivorship.mjs            # how much of a result is picking the stocks today, and does the rest beat
+│   │   │                               #   equal weight? → src/survivorship.json
 │   │   ├── validate-engine.mjs         # does the engine cheat, and does it add up? (made-up prices)
 │   │   └── generate-reference-artifacts.mjs  # sharded reference backtest
 │   ├── public/*.json                # generated and local; nothing here is committed
 │   ├── src/backtestEngine.js        # imports portfolio-app/src/math; net-of-cost engine
 │   ├── src/settings.js, runner.js, backtestWorker.js  # the page's choices → one engine run in a background worker
+│   ├── src/evidence.js              # is a lead over equal weight more than luck?
+│   ├── src/guide.js                 # what each setting does, in words: the page's guide and its tooltips
 │   └── README.md
 │
 ├── live-dashboard-portfolio/       # TRACKER — the walk-forward page
@@ -91,10 +94,10 @@ my-portfolio-app/
 ## Responsibilities
 
 - **`portfolio-app`** is where research happens. It pulls a rich snapshot, runs the full quant engine in-browser, and presents four candidate portfolios on an efficient frontier. The public site shows it as the Optimizer page; it has no deployment of its own. It produces *weights*. It also hosts the headless `optimize.mjs` (same engine, no UI) that the automated weekly rebalance runs.
-- **`backtest-portfolio`** is the **evidence layer**. It reuses `portfolio-app/src/math` to run the construction machinery (tail-aware Max-Sharpe + tail-λ variants, min-variance, equal-weight) walk-forward and look-ahead-free over historical prices, **net of an IDX transaction-cost model** (gross alongside), across weekly/monthly/quarterly with a turnover-penalty (κ) sweep. Its expected returns can come from the prior alone, dated analyst targets, the past-year return, or combinations of the two. Price history and results are generated and local: **nothing in `backtest-portfolio/public/` is committed**. The one committed result is `src/survivorship.json`, a study of how much of a backtest is hindsight in the stock list, which the page shows beside its own numbers.
+- **`backtest-portfolio`** is the **evidence layer**. It reuses `portfolio-app/src/math` to run the construction machinery (tail-aware Max-Sharpe + tail-λ variants, min-variance, equal-weight) walk-forward and look-ahead-free over historical prices, **net of an IDX transaction-cost model** (gross alongside), across weekly/monthly/quarterly with a turnover-penalty (κ) sweep. Its expected returns can come from the prior alone, dated analyst targets, the past-year return, or combinations of the two. Price history and results are generated and local: **nothing in `backtest-portfolio/public/` is committed**. The one committed result is `src/survivorship.json`, a study of how much of a backtest is hindsight in the stock list and whether what is left beats equal weight, which the page shows beside its own numbers.
 - **`live-dashboard-portfolio`** is the public scoreboard. It tracks the weights the live test committed against IHSG and an equal-weight basket, using a lean daily snapshot and compounding an index continuously from inception. It holds **no optimization code**. Everything else is **derived** in the browser and never stored: rebalance frequency (weekly/monthly/quarterly), gross or net of cost (liquidity-aware trailing-63 ADV via `transactionCosts.js`, fed by the snapshot's `dollarVol`), which close trades fill at, attribution, and the test of whether the lead could be luck.
 
-- **`workbench` + `api`** is the **one public site**. It forks none of the apps: `Shell.jsx` imports the tracker's, the optimizer's and the backtester's `src/App.jsx` in place and hands each one its data as props, so all three still run on their own against their own files. The opening page needs one small static file (`/live-record.json`), and the other three pages load only when first opened. What it adds is a **live, editable ticker universe** — `/api/ticker` fetches one name at a time from Yahoo and `marketDataClient.js` reshapes the results into the exact `live-market-snapshot.json` and `backtest-history.json` contracts the engines already consume, so **no math changed**. Universe edits are session-local (`localStorage`); the canonical list stays `portfolio-app/data/universe.js`, and nothing a visitor edits can reach the live test.
+- **`workbench` + `api`** is the **one public site**. It forks none of the apps: `Shell.jsx` imports the tracker's, the optimizer's and the backtester's `src/App.jsx` in place and hands each one its data as props, so all three still run on their own against their own files. The opening page needs one small static file (`/live-record.json`), and the other three pages load only when first opened. What it adds is a **live, editable ticker universe** — `/api/ticker` fetches one name at a time from Yahoo and `marketDataClient.js` reshapes the results into the exact `live-market-snapshot.json` and `backtest-history.json` contracts the engines already consume, so **no math changed**. It opens on the live test's 25 stocks. Universe edits are session-local (`localStorage`); the canonical lists stay in `portfolio-app/data/universe.js`, and nothing a visitor edits can reach the live test.
 
 The bridge to the dashboard is `portfolios.json` — now a **methodology matrix × κ of 300 streams = 10 configs × 6 variants × 5 κ** (config = `pert` + BL × prior{cap,shrunk,equal} × τ{0.01,0.03,0.10}; κ = turnover penalty {0,0.1,0.25,0.5,0.75}; stream id = `<base>@<configTag>` for κ=0, `-k<KK>` suffix for κ>0). It is appended **either by hand** (the analyst reads weights off the optimizer's Analytics tab) **or automatically** by the weekly rebalance Action — a parallel config matrix where each `optimize.mjs --emit` job writes only its 6 κ=0 streams and a `merge-rebalances.mjs` step assembles them **and synthesizes the κ>0 variants** (post-hoc blend toward drift) and **commits directly to `main`** (no PR; the push auto-redeploys Vercel — the merge script fails the job rather than pushing malformed weights). A **second live test of 54 streams** (where should expected returns come from: analyst targets, the past-year return, or both?) runs as its own job in the same workflow and joins the file on its first complete weekly run; see [FORWARD-TEST.md](FORWARD-TEST.md#second-test-where-should-expected-returns-come-from). Separately, `refresh-views.yml` captures point-in-time analyst views weekly into `portfolio-app/data/view-history/` so the live strategy can later be κ-replayed at higher fidelity.
 

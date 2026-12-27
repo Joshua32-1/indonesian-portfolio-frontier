@@ -69,13 +69,15 @@ TAU=0.10 VIEWS=hybrid npm run backtest   # …and a looser BL anchor (trusts tar
 npm run sweep       # node scripts/sweep-configs.mjs — config search for a stock selection
 UNIVERSE=BBCA,BBRI,… npm run sweep       # …for the names you actually care about
 npm run validate    # node scripts/validate-engine.mjs — does the engine cheat, and does it add up?
-                    #   Made-up prices, no network. Run it after any change to src/backtestEngine.js
+                    #   Made-up prices, no network. Run it after any change to src/backtestEngine.js,
+                    #   evidence.js, settings.js or guide.js
 npm run survivorship  # node scripts/survivorship.mjs — how much of a result is hindsight in the stock
-                    #   list → src/survivorship.json. Needs public/backtest-history-pit.json
+                    #   list, and does the rest beat equal weight? → src/survivorship.json. Needs
+                    #   public/backtest-history-pit.json; about 2 minutes
 npm run dev         # the page, on :5174
 ```
 
-The page computes **one setup at a time, in the browser**, for whatever stocks are switched on: about a second for Max Sharpe, several for the tail-aware strategies. It then fills in the other strategies, other expected-return sources and other start weeks for comparison. `npm run backtest` instead precomputes every strategy × frequency × κ on longer searches into `public/backtest-results.json`, which the Reference panel shows when this app runs on its own.
+The page computes **one setup at a time, in the browser**, for whatever stocks are switched on: about a second for Max Sharpe, several for the tail-aware strategies. It then fills in the other strategies and expected-return sources for comparison, and runs the setup from every start week to [test it against equal weight](#does-it-beat-equal-weight). "What do these settings do?" on the page explains each menu; the words live in [src/guide.js](src/guide.js). `npm run backtest` instead precomputes every strategy × frequency × κ on longer searches into `public/backtest-results.json`, which the Reference panel shows when this app runs on its own.
 
 ## Transaction-cost model
 
@@ -91,11 +93,21 @@ Curves and metrics open **net of costs**, with a switch to before costs. Constan
 
 Net-of-cost, vs IHSG: annualized return/vol, Sharpe (net + gross), max drawdown, **Information Ratio**, **t-stat of alpha** (≈ IR·√years), **hit rate**, tracking error, beta, **annual turnover**, and **annual cost drag**.
 
+## Does it beat equal weight?
+
+The page tests that for the chosen setup, for Max Sharpe on each of the live tests' three signals, and for min variance ([src/evidence.js](src/evidence.js)):
+
+- **What is tested** is the yearly lead over the same stocks at equal weight, on weekly log returns, averaged over every week the test could have started in (13 for a quarterly one). One start on its own can be lucky.
+- **The test** is the live test's stationary bootstrap, two-sided, with a 95% interval that excludes zero exactly when p < 0.05.
+- **Next to it** is the same test on the LQ45 members as they were at each date, from `survivorship.json`. The page's stocks were picked with hindsight, and no p-value corrects for that.
+
+No setup tested so far passes. On the live test's 25 stocks, Max Sharpe on analyst targets leads by 2.2 points a year (p = 0.33); on the LQ45 members as they were, by 0.3 (p = 0.88). Weekly and tail-aware runs are slow, so those wait for a click.
+
 ## Limitations
 
 The full list, with numbers, is in [ASSUMPTIONS.md](../ASSUMPTIONS.md#backtest). The ones that matter most:
 
-- **Hindsight.** The stocks were chosen today. Rerun on the LQ45 members as they were at each date, no signal beats the index. The page shows that study next to its own result.
+- **Hindsight.** The stocks were chosen in 2026, when their past was known. Rerun on the LQ45 members as they were at each date, no signal beats the index. The page shows that study next to its own result.
 - **Start week.** A quarterly walk can start in any of 13 weeks, and the choice moves the result by several points a year.
 - Cap-weight approximation: the equilibrium prior uses current shares-outstanding (Yahoo exposes no history) × point-in-time price.
 - Sample length: even ~15 years of weekly data gives limited statistical power; read the t-stat with appropriate humility.
