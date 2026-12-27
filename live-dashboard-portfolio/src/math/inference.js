@@ -83,12 +83,15 @@ export function activeReturns(series, benchmark) {
  * The interval is built from the same resamples as the p-value, so it excludes zero
  * exactly when p < 0.05 and the two can never contradict each other on screen.
  *
- * @param {number[]} active  daily active returns
- * @param {{ block?: number, draws?: number, seed?: number }} [opts]
+ * @param {number[]} active  daily active returns, or one per any other period
+ * @param {{ block?: number, draws?: number, seed?: number, perYear?: number }} [opts]
+ *   `perYear` is how many of those periods make a year: 252 days, or 52 weeks
  * @returns {{ days: number, annual: number, low: number, high: number, p: number, block: number }|null}
- *   `annual`, `low` and `high` are the mean and its 95% interval × 252; null under 20 days
+ *   `annual`, `low` and `high` are the mean and its 95% interval × `perYear`; null under 20 periods
  */
-export function testMean(active, { block = blockLength(active.length), draws = DEFAULTS.draws, seed = DEFAULTS.seed } = {}) {
+export function testMean(active, {
+  block = blockLength(active.length), draws = DEFAULTS.draws, seed = DEFAULTS.seed, perYear = TRADING_DAYS,
+} = {}) {
   const n = active.length;
   if (n < 20) return null;
   const m = average(active);
@@ -108,9 +111,9 @@ export function testMean(active, { block = blockLength(active.length), draws = D
   const half = distance[Math.ceil(0.95 * (draws + 1)) - 1];
   return {
     days: n,
-    annual: m * TRADING_DAYS,
-    low: (m - half) * TRADING_DAYS,
-    high: (m + half) * TRADING_DAYS,
+    annual: m * perYear,
+    low: (m - half) * perYear,
+    high: (m + half) * perYear,
     p: (beyond + 1) / (draws + 1),
     block,
   };

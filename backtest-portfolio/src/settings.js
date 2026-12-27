@@ -1,6 +1,6 @@
 /** The Backtest page's choices, and how a set of them becomes one run of the engine. */
 
-import { ANALYST_MODES, DEFAULT_WINDOW_START } from './backtestEngine.js';
+import { ANALYST_MODES, DEFAULT_WINDOW_START, FREQUENCIES as CALENDARS } from './backtestEngine.js';
 
 export const STRATEGIES = [
   { id: 'MaxSharpe', name: 'Max Sharpe', color: '#338ced' },
@@ -64,7 +64,7 @@ export const tauCounts = ({ signal, prior }) => signal !== 'off' && prior !== 'n
 
 /**
  * One run of the engine: `options` for runLiveStrategy, and a `key` that two runs share exactly
- * when their numbers would be the same. A `brief` run sends back its metrics only.
+ * when their numbers would be the same. A `brief` run sends back everything but its holdings.
  */
 export function jobFor(setup, stocks, { shift = 0, brief = false } = {}) {
   const { lambda = null } = strategyOf(setup.strategy);
@@ -82,5 +82,23 @@ export function jobFor(setup, stocks, { shift = 0, brief = false } = {}) {
   return { key: `${brief ? 'brief' : 'full'} ${JSON.stringify(options)}`, options, brief };
 }
 
-/** Other weeks the same walk could have started in, spread over the holding period. */
-export const OTHER_STARTS = { weekly: [], monthly: [1, 2, 3], quarterly: [3, 7, 10] };
+/** The sources of expected return the live tests run on. */
+const LIVE_SIGNALS = ['analyst', 'sample', 'both'];
+
+/**
+ * What the page tests against equal weight: the strategy on each of the live tests' signals and on the
+ * chosen one, then min variance, which uses none. Each row holds the same setup once for every week it
+ * could have started in, because one lucky start is worth points a year.
+ */
+export function testRows(setup, stocks, hasViews) {
+  const strategy = setup.strategy === 'MinVar' ? 'MaxSharpe' : setup.strategy;
+  const signals = new Set([...LIVE_SIGNALS, setup.signal].map(signal => normalise({ ...setup, signal }, hasViews).signal));
+  const rows = SIGNALS.filter(({ id }) => signals.has(id)).map(({ id }) => ({
+    strategy, signal: id, chosen: id === setup.signal && strategy === setup.strategy,
+    jobs: Array.from({ length: CALENDARS[setup.frequency].step }, (_, shift) => (
+      jobFor({ ...setup, strategy, signal: id }, stocks, { shift, brief: true }))),
+  }));
+  // Every run holds a min variance book too, and it is the same one whatever the signal.
+  const { jobs } = rows.find(row => row.signal === setup.signal);
+  return [...rows, { strategy: 'MinVar', signal: null, chosen: setup.strategy === 'MinVar', jobs }];
+}

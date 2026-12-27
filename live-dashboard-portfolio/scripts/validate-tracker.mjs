@@ -167,6 +167,9 @@ const strong = stats.testMean(noise(250, 0.002));
 check('a real edge is found', strong.p < 0.01 && strong.low > 0, JSON.stringify(strong));
 const one = noise(120);
 check('same record, same p-value', stats.testMean(one).p === stats.testMean(one).p);
+const [daily, weekly] = [252, 52].map(perYear => stats.testMean(one, { perYear }));
+check('the length of a period scales the yearly figures and nothing else', daily.p === weekly.p
+  && ['annual', 'low', 'high'].every(key => near(daily[key] / 252, weekly[key] / 52, 1e-12)) && stats.testMean(one).annual === daily.annual);
 const trials = Array.from({ length: 1500 }, () => stats.testMean(noise(120), { draws: 400 }));
 const rate = trials.filter(r => r.p < 0.05).length / trials.length;
 check('pure luck is called significant about 5% of the time', rate > 0.03 && rate < 0.07, `rate ${rate}`);

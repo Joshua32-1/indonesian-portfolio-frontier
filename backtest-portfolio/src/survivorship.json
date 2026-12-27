@@ -1,122 +1,203 @@
 {
-  "_comment": "Written by scripts/survivorship.mjs. Quarterly, after costs, market-cap prior, tau 0.03. Averages over four rebalance calendars.",
+  "_comment": "Written by scripts/survivorship.mjs. Quarterly, after costs, market-cap prior, tau 0.03. Averages over every start week.",
   "index": "LQ45",
   "membersOn": "2026-09-01",
-  "shifts": [
-    0,
-    3,
-    7,
-    10
-  ],
+  "starts": 13,
   "window": {
-    "start": "2016-09-09",
+    "start": "2016-08-26",
     "end": "2026-12-18"
   },
   "universes": {
     "today": {
       "maxSharpe": {
         "off": {
-          "annReturn": 0.0403,
+          "annReturn": 0.0401,
           "low": 0.0325,
-          "high": 0.051,
-          "sharpe": 0.05,
-          "maxDrawdown": 0.3718
+          "high": 0.0531,
+          "sharpe": 0.051,
+          "maxDrawdown": 0.3718,
+          "lead": {
+            "value": -0.1169,
+            "low": -0.192,
+            "high": -0.0359,
+            "p": 0.005
+          }
         },
         "analyst": {
-          "annReturn": 0.1329,
-          "low": 0.0947,
-          "high": 0.1803,
-          "sharpe": 0.421,
-          "maxDrawdown": 0.5077
+          "annReturn": 0.1216,
+          "low": 0.0689,
+          "high": 0.1842,
+          "sharpe": 0.38,
+          "maxDrawdown": 0.5247,
+          "lead": {
+            "value": -0.0359,
+            "low": -0.0966,
+            "high": 0.0284,
+            "p": 0.2562
+          }
         },
         "sample": {
-          "annReturn": 0.2647,
+          "annReturn": 0.2663,
           "low": 0.2352,
           "high": 0.3083,
-          "sharpe": 0.669,
-          "maxDrawdown": 0.5139
+          "sharpe": 0.68,
+          "maxDrawdown": 0.5155,
+          "lead": {
+            "value": 0.1092,
+            "low": -0.0605,
+            "high": 0.3052,
+            "p": 0.2284
+          }
         },
         "both": {
-          "annReturn": 0.2718,
-          "low": 0.2335,
+          "annReturn": 0.2685,
+          "low": 0.2176,
           "high": 0.3361,
-          "sharpe": 0.715,
-          "maxDrawdown": 0.5101
+          "sharpe": 0.713,
+          "maxDrawdown": 0.5256,
+          "lead": {
+            "value": 0.1111,
+            "low": -0.0453,
+            "high": 0.2895,
+            "p": 0.1725
+          }
         },
         "hybrid": {
-          "annReturn": 0.3196,
-          "low": 0.2609,
+          "annReturn": 0.3092,
+          "low": 0.2039,
           "high": 0.4378,
-          "sharpe": 0.81,
-          "maxDrawdown": 0.4764
+          "sharpe": 0.786,
+          "maxDrawdown": 0.5027,
+          "lead": {
+            "value": 0.1506,
+            "low": -0.0084,
+            "high": 0.3316,
+            "p": 0.0645
+          }
+        }
+      },
+      "MinVar": {
+        "annReturn": 0.1122,
+        "low": 0.0989,
+        "high": 0.1384,
+        "sharpe": 0.42,
+        "maxDrawdown": 0.3368,
+        "lead": {
+          "value": -0.0448,
+          "low": -0.1019,
+          "high": 0.0154,
+          "p": 0.1452
         }
       },
       "EqualWeight": {
-        "annReturn": 0.1562,
-        "low": 0.1416,
+        "annReturn": 0.157,
+        "low": 0.1378,
         "high": 0.188,
-        "sharpe": 0.528,
-        "maxDrawdown": 0.4355
+        "sharpe": 0.535,
+        "maxDrawdown": 0.4356
       },
       "IHSG": {
-        "annReturn": 0.0019,
-        "low": -0.0059,
+        "annReturn": 0.0016,
+        "low": -0.0062,
         "high": 0.0144,
-        "sharpe": -0.179,
-        "maxDrawdown": 0.4283
+        "sharpe": -0.177,
+        "maxDrawdown": 0.4273
       }
     },
     "dated": {
       "maxSharpe": {
         "off": {
-          "annReturn": -0.0157,
-          "low": -0.0229,
-          "high": -0.0109,
-          "sharpe": -0.253,
-          "maxDrawdown": 0.4512
+          "annReturn": -0.0168,
+          "low": -0.0255,
+          "high": -0.0079,
+          "sharpe": -0.249,
+          "maxDrawdown": 0.4494,
+          "lead": {
+            "value": -0.0007,
+            "low": -0.0485,
+            "high": 0.0495,
+            "p": 0.975
+          }
         },
         "analyst": {
-          "annReturn": -0.0073,
-          "low": -0.0166,
-          "high": 0.0062,
-          "sharpe": -0.126,
-          "maxDrawdown": 0.5406
+          "annReturn": -0.0132,
+          "low": -0.0375,
+          "high": 0.008,
+          "sharpe": -0.15,
+          "maxDrawdown": 0.5568,
+          "lead": {
+            "value": 0.0027,
+            "low": -0.03,
+            "high": 0.0366,
+            "p": 0.875
+          }
         },
         "sample": {
-          "annReturn": -0.1052,
-          "low": -0.1141,
-          "high": -0.1003,
-          "sharpe": -0.521,
-          "maxDrawdown": 0.704
+          "annReturn": -0.1014,
+          "low": -0.1176,
+          "high": -0.0792,
+          "sharpe": -0.512,
+          "maxDrawdown": 0.6925,
+          "lead": {
+            "value": -0.0855,
+            "low": -0.1719,
+            "high": 0.0102,
+            "p": 0.075
+          }
         },
         "both": {
-          "annReturn": -0.0899,
-          "low": -0.1001,
-          "high": -0.0793,
-          "sharpe": -0.474,
-          "maxDrawdown": 0.6635
+          "annReturn": -0.0866,
+          "low": -0.108,
+          "high": -0.0751,
+          "sharpe": -0.465,
+          "maxDrawdown": 0.6619,
+          "lead": {
+            "value": -0.0706,
+            "low": -0.1415,
+            "high": 0.0062,
+            "p": 0.0682
+          }
         },
         "hybrid": {
-          "annReturn": -0.0709,
-          "low": -0.0898,
-          "high": -0.0609,
-          "sharpe": -0.38,
-          "maxDrawdown": 0.6053
+          "annReturn": -0.0708,
+          "low": -0.0983,
+          "high": -0.0507,
+          "sharpe": -0.373,
+          "maxDrawdown": 0.6098,
+          "lead": {
+            "value": -0.0548,
+            "low": -0.1105,
+            "high": 0.0044,
+            "p": 0.0675
+          }
+        }
+      },
+      "MinVar": {
+        "annReturn": -0.0246,
+        "low": -0.0393,
+        "high": -0.0054,
+        "sharpe": -0.328,
+        "maxDrawdown": 0.4777,
+        "lead": {
+          "value": -0.0086,
+          "low": -0.047,
+          "high": 0.0314,
+          "p": 0.6661
         }
       },
       "EqualWeight": {
-        "annReturn": -0.0165,
-        "low": -0.0214,
-        "high": -0.0039,
-        "sharpe": -0.188,
-        "maxDrawdown": 0.5214
+        "annReturn": -0.016,
+        "low": -0.0234,
+        "high": -0.0026,
+        "sharpe": -0.18,
+        "maxDrawdown": 0.5206
       },
       "IHSG": {
-        "annReturn": 0.0019,
-        "low": -0.0059,
+        "annReturn": 0.0016,
+        "low": -0.0062,
         "high": 0.0144,
-        "sharpe": -0.179,
-        "maxDrawdown": 0.4283
+        "sharpe": -0.177,
+        "maxDrawdown": 0.4273
       }
     }
   }

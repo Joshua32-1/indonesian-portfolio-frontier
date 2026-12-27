@@ -45,7 +45,7 @@ export default function Limits({ result, views, stocks }) {
         <div>
           <h3>Limits</h3>
           <ul>
-            <li>The stocks were chosen today. The hindsight chart above shows how much that is worth.</li>
+            <li>The stocks were chosen knowing how they had done. The hindsight chart above shows how much that is worth.</li>
             <li>It trades at the same Friday close it computes weights from. A real order would fill later.</li>
             <li>The market cap prior uses today's share counts. The live test uses the square root of market cap.</li>
             {sources && (

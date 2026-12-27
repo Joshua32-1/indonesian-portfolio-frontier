@@ -16,7 +16,8 @@ const low = Math.floor(Math.min(...values) / STEP) * STEP, high = Math.ceil(Math
 const at = v => `${((v * 100 - low) / (high - low)) * 100}%`;
 const yearly = v => percent(v, { sign: true });
 
-const PICKED = '#338ced', REAL = '#e76624';
+/** Stocks chosen with hindsight, and an index's members as they were at each date. */
+export const PICKED = '#338ced', REAL = '#00a888';
 
 /**
  * How much of a backtest is hindsight about which stocks to run it on: one study, run offline by
@@ -29,7 +30,7 @@ export default function Hindsight({ signal }) {
         <div>
           <h2>Most of that return is hindsight</h2>
           <p>
-            The stocks above were chosen today, by someone who could see how they had done. To measure what that is worth,
+            The stocks above were chosen recently, by someone who could see how they had done. To measure what that is worth,
             the same optimizer ran on the {study.index} index twice: with today's members at every past date, and with the
             members as they really were.
             {behind && ' With the real members, no source of expected return beat the market.'}
@@ -70,7 +71,7 @@ export default function Hindsight({ signal }) {
       </div>
       <p className="wf-note wf-after">
         Return a year from quarterly Max Sharpe after costs, market cap prior, {day(study.window.start)} to {day(study.window.end)}.
-        {' '}Each figure is the average of {study.shifts.length} start weeks.
+        {' '}Each figure is the average of all {study.starts} start weeks.
       </p>
     </section>
   );

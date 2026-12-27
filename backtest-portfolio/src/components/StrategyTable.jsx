@@ -44,7 +44,8 @@ export default function StrategyTable({ result, setup, onPick }) {
       </div>
       <p className="wf-note wf-after">
         Volatility, Sharpe and the comparisons with IHSG use one return per rebalance; the worst fall uses every weekly
-        close. A t-statistic above 2 is the usual bar for a real edge, and choosing the best of many setups raises it.
+        close. The t-statistic is against IHSG too: above 2 is the usual bar for a real edge, and choosing the best of
+        many setups raises it.
       </p>
     </section>
   );
